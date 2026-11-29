@@ -193,8 +193,8 @@ function createApplicationMenu() {
                 },
                 { type: 'separator' },
                 {
-                    label: 'Download Android Staff Camera APK...',
-                    click: () => shell.openExternal('https://github.com/kamleshgupta905/Hoarding/releases/download/staff-apk-latest/heera-staff-camera.apk')
+                    label: `Download Android Staff Camera APK (v${app.getVersion()})...`,
+                    click: () => shell.openExternal(`https://github.com/kamleshgupta905/Hoarding/releases/download/staff-apk-latest/heera-staff-camera.apk?v=${app.getVersion()}&t=${Date.now()}`)
                 },
                 {
                     label: 'Download Latest Windows Releases (.exe)...',

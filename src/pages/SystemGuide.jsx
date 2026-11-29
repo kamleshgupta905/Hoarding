@@ -29,7 +29,7 @@ const SystemGuide = ({ embedded = false }) => {
         if (navigator.clipboard) {
             const guideUrl = isElectron ? 'https://hoarding-hd9a.vercel.app/guide' : `${window.location.origin}/guide`;
             navigator.clipboard.writeText(
-                `HIRA Advertising OOH Management Platform: Complete Functionality & Operational Solutions Guide.\nURL: ${guideUrl}\nIncludes Executive Dashboard, 50m GPS Geofenced Field Audits, Live Excel Sync, Daily Site Updates & OCR Verification, and Client Proposals.`
+                `HIRA Advertising OOH Management Platform: Complete Functionality & Operational Solutions Guide.\nURL: ${guideUrl}\nIncludes Executive Dashboard, 300m GPS Geofenced Field Audits, Live Excel Sync, Daily Site Updates & OCR Verification, and Client Proposals.`
             );
             appToast.success('Guide summary link copied to clipboard!');
         }
@@ -209,7 +209,7 @@ const SystemGuide = ({ embedded = false }) => {
                         </div>
                         <div>
                             <h2>4. Live Field Audit & Staff Uploads (Staff Mobile Camera)</h2>
-                            <span className="section-tag orange">50-Meter GPS Geofenced Verification, Pinpoint Map & Approval Workflow</span>
+                            <span className="section-tag orange">300-Meter GPS Geofenced Verification, Pinpoint Map & Approval Workflow</span>
                         </div>
                     </div>
 
@@ -218,7 +218,7 @@ const SystemGuide = ({ embedded = false }) => {
                             <h3>🖥️ What Is Happening on Screen:</h3>
                             <ul>
                                 <li><strong>Real-Time Audit Stream:</strong> Displays live photo audits submitted by field mounting teams using the dedicated Mobile Camera App (or Android APK).</li>
-                                <li><strong>50-Meter Geofenced Matching:</strong> Automatically checks device GPS coordinates against the 50-meter radius of registered hoardings to auto-match and verify sites.</li>
+                                <li><strong>300-Meter Geofenced Matching:</strong> Automatically checks device GPS coordinates against the 300-meter radius of registered hoardings to match and route sites to Admin Review.</li>
                                 <li><strong>Satellite Pinpoint Map:</strong> Clicking "📍 GPS Map" opens an interactive OpenStreetMap satellite view showing exact staff coordinates and distance in meters.</li>
                                 <li><strong>1-Click Review Queue:</strong> Out-of-range or multi-site clusters appear in the Review Queue with 1-click Approve, Save to History, or Reject actions.</li>
                             </ul>
@@ -302,7 +302,7 @@ const SystemGuide = ({ embedded = false }) => {
                     <div className="summary-cards-grid">
                         <div className="summary-item">
                             <strong className="text-indigo">🚫 Fake Audits Eliminated</strong>
-                            <p>50m GPS geofencing guarantees photos are taken on-site at the exact billboard location.</p>
+                            <p>300m GPS geofencing guarantees photos are taken on-site at the exact billboard location.</p>
                         </div>
                         <div className="summary-item">
                             <strong className="text-emerald">✦ Zero Manual Data Entry</strong>

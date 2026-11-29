@@ -439,15 +439,15 @@ export const matchHoardingByGps = async (coord, locationList, rawImageBase64 = n
         return null;
     }
 
-    // 🎯 280M CORRIDOR & TWIN-SITE CLUSTER DETECTION
-    // Photographers frequently stand up to ~280m down the road or across a crossing (or shoot zoomed rooftop billboards).
-    // Always surface all nearby candidates within max(280m, closest + 120m) so facing selectors & AI visual comparison
-    // can disambiguate any site in the 280m neighborhood.
-    const vicinityRadiusM = Math.min(650, Math.max(280, closest.distanceM + 120));
+    // 🎯 300M CORRIDOR & TWIN-SITE CLUSTER DETECTION
+    // Photographers frequently stand up to ~300m down the road or across a crossing (or shoot zoomed rooftop billboards).
+    // Always surface all nearby candidates within max(300m, closest + 120m) so facing selectors & AI visual comparison
+    // can disambiguate any site in the 300m neighborhood.
+    const vicinityRadiusM = Math.min(650, Math.max(300, closest.distanceM + 120));
     const vicinityCandidates = candidates.filter(c => c.distanceM <= vicinityRadiusM);
     const effectiveCluster = vicinityCandidates.length > 1
         ? vicinityCandidates
-        : candidates.slice(0, 8).filter(c => c.distanceM <= Math.min(650, closest.distanceM + 280));
+        : candidates.slice(0, 8).filter(c => c.distanceM <= Math.min(650, closest.distanceM + 300));
 
     const twinCandidatesList = effectiveCluster.length > 1 ? effectiveCluster.slice(0, 12).map(c => ({
         index: c.index,
@@ -463,7 +463,7 @@ export const matchHoardingByGps = async (coord, locationList, rawImageBase64 = n
         visualLandmarks: c.visualLandmarks || ''
     })) : null;
 
-    // 🎯 IMMEDIATE EXACT PINPOINT MATCH ONLY when there are NO other inventory sites within 280m
+    // 🎯 IMMEDIATE EXACT PINPOINT MATCH ONLY when there are NO other inventory sites within 300m
     const hasSubstantialText = Boolean(detectedTextOrAddress && detectedTextOrAddress.trim().length >= 12);
     const closestTextConflict = hasSubstantialText && scoreLocationByText(detectedTextOrAddress, closest.site || closest) < 25;
     if (closest.distanceM <= 25 && vicinityCandidates.length <= 1 && !closestTextConflict) {
@@ -482,7 +482,7 @@ export const matchHoardingByGps = async (coord, locationList, rawImageBase64 = n
         };
     }
 
-    // Build comparison corridor (top 10 diverse candidates within 280m, ensuring different structure types/facings/row poles are represented)
+    // Build comparison corridor (top 10 diverse candidates within 300m, ensuring different structure types/facings/row poles are represented)
     const corridorCluster = [];
     const seenCorridorIdx = new Set();
     const seenCorridorTypeFac = new Set();
@@ -1313,7 +1313,7 @@ export const analyzeHoardingImage = async (base64Image, locationList, rawFile = 
                 }
             }
 
-            // Helper: always collect neighboring sites within 280m around a matched site so Facing bar always appears
+            // Helper: always collect neighboring sites within 300m around a matched site so Facing bar always appears
             const getVicinityForMatchedSite = (siteObj, fallbackCoord = null) => {
                 const origin = (fallbackCoord && isValidLatLng(fallbackCoord.lat, fallbackCoord.lng))
                     ? fallbackCoord
@@ -1324,7 +1324,7 @@ export const analyzeHoardingImage = async (base64Image, locationList, rawFile = 
                         const c = extractSiteCoordinates(loc);
                         if (!c) return null;
                         const d = Math.round(calculateDistanceMeters(origin.lat, origin.lng, c.lat, c.lng));
-                        if (d > 280) return null;
+                        if (d > 300) return null;
                         return {
                             index: idx,
                             sl: loc?.SL || loc?.['S. No.'] || loc?.['SL NO'] || '',
@@ -1418,7 +1418,7 @@ export const analyzeHoardingImage = async (base64Image, locationList, rawFile = 
             const status = normalized.includes('occupied') || normalized.includes('booked') ? 'Occupied' : 'Available';
             const bestSL = best.location?.SL || best.location?.['S. No.'] || best.location?.['SL NO'] || '';
 
-            // Prefer physical 280m GPS neighborhood around the matched site so Facing selector always shows nearby poles with meter distance
+            // Prefer physical 300m GPS neighborhood around the matched site so Facing selector always shows nearby poles with meter distance
             const originCoord = extractSiteCoordinates(best.location);
             const geoNearbyCandidates = originCoord
                 ? locationList
@@ -1426,7 +1426,7 @@ export const analyzeHoardingImage = async (base64Image, locationList, rawFile = 
                         const c = extractSiteCoordinates(loc);
                         if (!c) return null;
                         const d = Math.round(calculateDistanceMeters(originCoord.lat, originCoord.lng, c.lat, c.lng));
-                        if (d > 280) return null;
+                        if (d > 300) return null;
                         return {
                             index: idx,
                             sl: loc?.SL || loc?.['S. No.'] || loc?.['SL NO'] || '',

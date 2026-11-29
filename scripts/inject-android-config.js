@@ -60,6 +60,58 @@ try {
   } else {
     console.warn('⚠️ [Android Config] AndroidManifest.xml not found, skipping manifest injection.');
   }
+
+  // 3. Inject runtime Camera & Location permission request into MainActivity.java so Android 6+ prompts on launch
+  const mainActivityCandidates = [
+    path.resolve('android/app/src/main/java/com/heeraadvertising/staff/MainActivity.java'),
+    path.resolve('android/app/src/main/java/com/getcapacitor/myapp/MainActivity.java')
+  ];
+  for (const actPath of mainActivityCandidates) {
+    if (fs.existsSync(actPath)) {
+      let javaCode = fs.readFileSync(actPath, 'utf8');
+      if (!javaCode.includes('requestPermissions')) {
+        const pkgMatch = javaCode.match(/package\s+([^;]+);/);
+        const pkgName = pkgMatch ? pkgMatch[1].trim() : 'com.heeraadvertising.staff';
+        javaCode = `package ${pkgName};
+
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.BridgeActivity;
+import java.util.ArrayList;
+import java.util.List;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            String[] perms = new String[] {
+                Manifest.permission.CAMERA,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            };
+            List<String> needed = new ArrayList<>();
+            for (String p : perms) {
+                if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
+                    needed.add(p);
+                }
+            }
+            if (!needed.isEmpty()) {
+                ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), 1001);
+            }
+        }
+    }
+}
+`;
+        fs.writeFileSync(actPath, javaCode, 'utf8');
+        console.log(`✅ [Android Config] Injected runtime Camera & Location permission request into ${actPath}`);
+      }
+    }
+  }
 } catch (err) {
   console.error('❌ [Android Config] Error injecting Android configuration:', err);
   process.exit(1);

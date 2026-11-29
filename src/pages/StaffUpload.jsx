@@ -544,6 +544,7 @@ const checkIsDesktop = () => {
 
 const StaffUpload = () => {
     const videoRef = React.useRef(null);
+    const nativeCameraInputRef = React.useRef(null);
     const streamRef = React.useRef(null);
     const flushingRef = React.useRef(false);
     const flushTimerRef = React.useRef(null);
@@ -671,7 +672,7 @@ const StaffUpload = () => {
 
         if (!closestHoarding) return null;
 
-        const isWithinRange = minDistance <= 280;
+        const isWithinRange = minDistance <= 300;
         const siteName = isWithinRange 
             ? (closestHoarding["Location "] || closestHoarding.Location || closestHoarding.siteName || 'Hoarding Site')
             : 'Out of Geofence Range';
@@ -686,7 +687,7 @@ const StaffUpload = () => {
             locality,
             trafficFacing,
             city,
-            isLocked: minDistance <= 50,
+            isLocked: minDistance <= 300,
             isWithinRange
         };
     }, [lastGps, hoardingsList]);
@@ -952,9 +953,17 @@ const StaffUpload = () => {
         }, 5500);
     };
 
-    const capturePhoto = async () => {
+    const capturePhoto = async (preCapturedBlob = null) => {
         unlockAudio();
-        if (!videoRef.current || !cameraReady || isCapturing) return;
+        const isDirectBlob = preCapturedBlob instanceof Blob;
+        if (!isDirectBlob && (!videoRef.current || !cameraReady)) {
+            await startCamera();
+            if (!videoRef.current || !streamRef.current) {
+                nativeCameraInputRef.current?.click();
+                return;
+            }
+        }
+        if (isCapturing) return;
 
         // 🛡️ Immediately lock shutter to prevent double-click / duplicate captures
         setIsCapturing(true);
@@ -989,15 +998,16 @@ const StaffUpload = () => {
 
 
         try {
-            const rawBlob = await captureCameraPhoto(videoRef.current, streamRef.current);
+            const rawBlob = isDirectBlob
+                ? await ensureUprightBlob(preCapturedBlob, MAX_IMAGE_WIDTH, 0.82)
+                : await captureCameraPhoto(videoRef.current, streamRef.current);
 
-            // 📍 280M ADAPTIVE GEOFENCED MATCHING
+            // 📍 300M ADAPTIVE GEOFENCED MATCHING
             let matchedSite = '';
             let matchedSiteData = null;
             let matchedDistM = null;
             let clusterMatches = [];
             let siteStatus = 'Available';
-            let status = 'REVIEW_REQUIRED';
             let aiDecision = 'GPS_REVIEW';
             let matchConfidence = 0;
 
@@ -1019,7 +1029,7 @@ const StaffUpload = () => {
 
                     const matchDistRaw = aiMatchResult?.distanceM != null ? Math.round(aiMatchResult.distanceM) : (liveNearest?.distance ?? 9999);
                     matchedDistM = matchDistRaw;
-                    const isWithinGeofence = matchDistRaw <= 280;
+                    const isWithinGeofence = matchDistRaw <= 300;
                     const isHoardingValid = aiMatchResult?.isHoardingPhoto !== false && (aiMatchResult?.confidence >= 80);
 
                     if (aiMatchResult && aiMatchResult.matchedLocation && isWithinGeofence && isHoardingValid) {
@@ -1027,7 +1037,6 @@ const StaffUpload = () => {
                         matchedSite = aiMatchResult.matchedLocation;
                         siteStatus = aiMatchResult.status || matchedSiteData?.STATUS || 'Available';
                         // Always route to Dashboard Review Page with full details & location so Admin verifies exact facing before Sheet sync
-                        status = 'REVIEW_REQUIRED';
                         aiDecision = 'STAFF_REVIEW_SUGGESTED';
                         matchConfidence = Math.round(aiMatchResult.confidence || 95);
 
@@ -1070,11 +1079,10 @@ const StaffUpload = () => {
                     } else {
                         matchedSite = '';
                         matchedSiteData = null;
-                        status = 'REVIEW_REQUIRED';
                         aiDecision = !isWithinGeofence ? 'OUT_OF_GEOFENCE' : 'NO_HOARDING_DETECTED';
 
                         const warnMsg = !isWithinGeofence
-                            ? `GPS Range ke bahar (${matchDistRaw > 1000 ? Math.round(matchDistRaw / 1000) + 'km' : matchDistRaw + 'm'}). Kripya hoarding site ke paas (280m ke daayre mein) jaakar photo kheinchein.`
+                            ? `GPS Range ke bahar (${matchDistRaw > 1000 ? Math.round(matchDistRaw / 1000) + 'km' : matchDistRaw + 'm'}). Kripya hoarding site ke paas (300m ke daayre mein) jaakar photo kheinchein.`
                             : 'Photo me koi hoarding structure detect nahi hua. Kripya hoarding ki saaf photo kheinchein.';
 
                         showMatchBanner({
@@ -1087,7 +1095,6 @@ const StaffUpload = () => {
                     console.warn('AI vision matching error in Staff Camera:', aiErr);
                     matchedSite = '';
                     matchedSiteData = null;
-                    status = 'REVIEW_REQUIRED';
                     aiDecision = 'GPS_REVIEW';
                     showMatchBanner({
                         warning: true,
@@ -1098,7 +1105,6 @@ const StaffUpload = () => {
             } else {
                 matchedSite = '';
                 matchedSiteData = null;
-                status = 'REVIEW_REQUIRED';
                 aiDecision = 'NO_NEARBY_SITE';
                 showMatchBanner({
                     warning: true,
@@ -1116,7 +1122,7 @@ const StaffUpload = () => {
             const facingSummary = [compassStr, trafficFacing ? `Facing ${trafficFacing}` : ''].filter(Boolean).join(' • ') || 'Verified Facing';
 
             // 🎯 Stamp Authentic PinPoint GPS Card onto Image
-            const hasValidNearSite = (matchedDistance <= 280) && (matchedSite || (liveNearest?.isWithinRange && aiDecision !== 'NO_HOARDING_DETECTED'));
+            const hasValidNearSite = (matchedDistance <= 300) && (matchedSite || (liveNearest?.isWithinRange && aiDecision !== 'NO_HOARDING_DETECTED'));
 
             // 🛡️ Strict Geofence Gate: Do not upload or store fake/irrelevant captures taken away from all hoarding sites or non-hoarding objects
             if (!hasValidNearSite || (!matchedSite && aiDecision === 'NO_HOARDING_DETECTED')) {
@@ -1209,6 +1215,13 @@ const StaffUpload = () => {
         }
     };
 
+    const handleNativeFileCapture = async (event) => {
+        const file = event.target?.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        await capturePhoto(file);
+    };
+
     const undoLastCapture = async () => {
         if (!lastCapture) return;
         if (!await hasPendingStaffPhoto(lastCapture.id)) {
@@ -1259,7 +1272,7 @@ const StaffUpload = () => {
 
                     <h2>Staff Field Camera App</h2>
                     <p className="guard-desc">
-                        Yeh camera application sirf <strong>Field Staff ke Mobile Phone</strong> par chalne ke liye banayi gayi hai. Mobile ke bina <strong>Live GPS Geotagging, 50m Distance Tracker aur Digital Compass Facing</strong> possible nahi hai.
+                        Yeh camera application sirf <strong>Field Staff ke Mobile Phone</strong> par chalne ke liye banayi gayi hai. Mobile ke bina <strong>Live GPS Geotagging, 300m Distance Tracker aur Digital Compass Facing</strong> possible nahi hai.
                     </p>
 
                     <div className="guard-qr-box">
@@ -1292,13 +1305,101 @@ const StaffUpload = () => {
 
     return (
         <main className="staff-camera-page">
+            <input
+                ref={nativeCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleNativeFileCapture}
+                style={{ display: 'none' }}
+            />
             <video
                 ref={videoRef}
                 className="staff-camera-video"
+                poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
                 playsInline
                 muted
                 autoPlay
             />
+
+            {/* 📷 Camera Permission & Native Hardware Camera Fallback Card */}
+            {!cameraReady && (
+                <div style={{
+                    position: 'absolute',
+                    top: '28%',
+                    left: '16px',
+                    right: '16px',
+                    zIndex: 5,
+                    background: 'rgba(15, 23, 42, 0.92)',
+                    border: '1px solid rgba(255, 255, 255, 0.18)',
+                    borderRadius: '18px',
+                    padding: '20px 18px',
+                    textAlign: 'center',
+                    backdropFilter: 'blur(14px)',
+                    boxShadow: '0 20px 45px rgba(0,0,0,0.45)'
+                }}>
+                    <div style={{
+                        width: '54px',
+                        height: '54px',
+                        borderRadius: '50%',
+                        background: 'rgba(16, 185, 129, 0.18)',
+                        border: '1px solid rgba(16, 185, 129, 0.4)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        margin: '0 auto 12px',
+                        color: '#10b981'
+                    }}>
+                        <Camera size={26} />
+                    </div>
+                    <h3 style={{ margin: '0 0 6px', fontSize: '1.05rem', fontWeight: 800, color: '#ffffff' }}>
+                        Camera Permission Required
+                    </h3>
+                    <p style={{ margin: '0 0 16px', fontSize: '0.8rem', color: '#cbd5e1', lineHeight: 1.45 }}>
+                        {cameraError || 'Live Camera chalu karne ke liye App Settings me Camera Allow karein ya niche button dabayein.'}
+                    </p>
+                    <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                        <button
+                            type="button"
+                            onClick={startCamera}
+                            style={{
+                                background: '#10b981',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: '12px',
+                                padding: '10px 16px',
+                                fontSize: '0.82rem',
+                                fontWeight: 800,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            <RefreshCw size={15} /> Enable Live Camera
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => nativeCameraInputRef.current?.click()}
+                            style={{
+                                background: '#6366f1',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: '12px',
+                                padding: '10px 16px',
+                                fontSize: '0.82rem',
+                                fontWeight: 800,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                cursor: 'pointer'
+                            }}
+                        >
+                            <Camera size={15} /> Open Phone Camera
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {/* 🌟 Top Status Bar & Official Brand Logo */}
             <div className="staff-camera-topbar">
@@ -1381,7 +1482,7 @@ const StaffUpload = () => {
                         </div>
                         <h3>Location (GPS) On Karein</h3>
                         <p>
-                            Hoarding photo ko <strong>50-meter auto-detect</strong> karke direct history me save karne ke liye aapke phone ka GPS On hona zaroori hai.
+                            Hoarding photo ko <strong>300-meter GPS geofence</strong> se auto-detect karke Admin Review queue me bhejne ke liye aapke phone ka GPS On hona zaroori hai.
                         </p>
 
                         {gpsError && (
@@ -1442,7 +1543,7 @@ const StaffUpload = () => {
                             </div>
                             <div className="banner-text">
                                 <div className="banner-tag">
-                                    <Sparkles size={13} /> AUTO-MATCHED (50m)
+                                    <Sparkles size={13} /> REVIEW QUEUED (≤300m)
                                 </div>
                                 <strong className="banner-site-name">{matchBanner.siteName}</strong>
                                 <div className="banner-meta">
@@ -1450,7 +1551,7 @@ const StaffUpload = () => {
                                         {matchBanner.status}
                                     </span>
                                     <span>• {matchBanner.distance}m away</span>
-                                    <span>• Direct History Saved ✅</span>
+                                    <span>• Sent to Admin Review ✅</span>
                                 </div>
                             </div>
                         </>
@@ -1471,14 +1572,6 @@ const StaffUpload = () => {
                     <span>{isAiMatching ? 'Matching...' : isUploading ? 'Syncing...' : pendingCount > 0 ? 'Queued' : 'Synced'}</span>
                 </div>
             </div>
-
-            {cameraError && (
-                <div className="staff-camera-error">
-                    <XCircle size={20} />
-                    <span>{cameraError}</span>
-                    <button type="button" onClick={startCamera}>Retry</button>
-                </div>
-            )}
 
             {/* 🧭 Live Heads-Up Display (HUD): Nearest Site, Distance, Compass Facing, GPS */}
             <div className="staff-hud-container">
@@ -1544,15 +1637,20 @@ const StaffUpload = () => {
 
             {/* 📸 Bottom Shutter Controls */}
             <div className="staff-camera-bottom">
-                <div className="staff-latest-preview">
+                <div
+                    className="staff-latest-preview"
+                    onClick={() => !cameraReady && nativeCameraInputRef.current?.click()}
+                    title="Latest Capture / Tap for Native Camera"
+                    style={{ cursor: 'pointer' }}
+                >
                     {lastCapture?.preview ? <img src={lastCapture.preview} alt="Latest capture" /> : <Camera size={24} />}
                 </div>
 
                 <button
                     type="button"
                     className={`staff-shutter ${isCapturing || isAiMatching ? 'capturing' : ''} ${!lastGps?.latitude ? 'gps-waiting' : ''}`}
-                    onClick={capturePhoto}
-                    disabled={!cameraReady || isCapturing}
+                    onClick={() => capturePhoto()}
+                    disabled={isCapturing}
                     aria-label="Capture site photo"
                 >
                     <span />

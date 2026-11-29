@@ -438,7 +438,7 @@ const computeStructuralGridSimilarity = (urlA, urlB) => new Promise((resolve) =>
 
 /**
  * 🧭 RESOLVE TWIN-SITE & CORRIDOR HOARDING WITH GEMINI VISION
- * When multiple hoardings exist along the same road corridor or junction (within ~280m — e.g.,
+ * When multiple hoardings exist along the same road corridor or junction (within ~300m — e.g.,
  * opposite faces on a double-sided unipole, rooftop billboards above buildings, or consecutive poles),
  * compares the audit photo against reference photos, mounting structure (Billboard vs Unipole vs Gantry),
  * directional bearing, and surrounding landmarks to determine the exact hoarding and facing.
@@ -452,7 +452,7 @@ export const resolveTwinSiteFacingWithGemini = async (imageBase64, candidates, o
   const parsed = parseBase64(compactLiveB64);
   if (!parsed) return null;
 
-  // Pick up to 10 candidates for reference image attachment (covering all distinct structure/facing + closest row poles within 280m)
+  // Pick up to 10 candidates for reference image attachment (covering all distinct structure/facing + closest row poles within 300m)
   const attachTargets = [];
   const seenAttachIdx = new Set();
   const seenTypeFacing = new Set();
@@ -542,7 +542,7 @@ CRITICAL RULES FOR ACCURATE MATCHING:
    - CAREFULLY COMPARE the live audit photo against each candidate's reference photo.
    - If the live audit photo shows the SAME building/rooftop/shopfronts, identical road view, identical gates/statues/flyover walls/trees, or is clearly the SAME physical structure as Candidate [X]'s reference photo:
      YOU MUST SELECT THAT CANDIDATE!
-   - ⚠️ NEVER let GPS distance difference (e.g., 17m vs 103m or 24m vs 250m) override an obvious visual/structural match! Photographers often shoot zoomed photos or stand up to 280m down the road / across an intersection.
+   - ⚠️ NEVER let GPS distance difference (e.g., 17m vs 103m or 24m vs 250m) override an obvious visual/structural match! Photographers often shoot zoomed photos or stand up to 300m down the road / across an intersection.
 
 2. 🏗️ STRUCTURE TYPE & PHYSICAL CIVIL LANDMARKS:
    - Check the physical mounting structure in the live audit photo:

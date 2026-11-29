@@ -1467,7 +1467,7 @@ function staffUploadPhoto(data) {
 
   // 🚀 Gemini Vision AI Geofenced Auto-Approval (only when explicitly requested, never overrides REVIEW_REQUIRED)
   var claimedDist = toNumber(data.distance);
-  var isPhysicallyClose = claimedDist !== null ? claimedDist <= 280 : (withinAutoRadius.length > 0 || (nearby.length > 0 && nearby[0].distanceM <= 280));
+  var isPhysicallyClose = claimedDist !== null ? claimedDist <= 300 : (withinAutoRadius.length > 0 || (nearby.length > 0 && nearby[0].distanceM <= 300));
   if (!explicitReviewOnly && matchedSite && isPhysicallyClose && (data.status === 'AUTO_APPROVED' || data.aiDecision === 'GEMINI_GPS_AUTO_MATCH')) {
     var aiUpdateResult = updateSitePhotoFromStaff(matchedSite, imageUrl, false, siteStatus, '', matchOpts);
     if (aiUpdateResult.success) {
