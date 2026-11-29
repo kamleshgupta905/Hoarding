@@ -97,14 +97,60 @@ export function toSafeFirestoreId(rawId, fallbackSeed = '') {
   return `ADH-${Date.now()}`;
 }
 
+export function computeRealtimeMatchingKeys(site = {}, explicitId = '') {
+  const keys = new Set();
+  const addClean = (val) => {
+    const str = String(val || '').trim().toLowerCase();
+    if (str && !/^\d+$/.test(str)) keys.add(str);
+  };
+
+  addClean(explicitId);
+  addClean(site.UniqueID || site['Unique ID'] || site.ID || site._SiteID || site.hoardingId);
+  if (explicitId) addClean(toSafeFirestoreId(explicitId));
+
+  const city = String(site.City || site.city || '').trim().toLowerCase();
+  const loc = String(
+    site['Locality Site Location'] ||
+      site['Location '] ||
+      site.Location ||
+      site['Site Name'] ||
+      site.location ||
+      ''
+  )
+    .trim()
+    .toLowerCase();
+  const facing = String(site.Facing || site['Traffic View'] || site.facing || '').trim().toLowerCase();
+
+  if (loc && facing) {
+    keys.add(`${loc}_${facing}`);
+    keys.add(toSafeFirestoreId(`${loc}_${facing}`).toLowerCase());
+    if (city) {
+      keys.add(`${city}_${loc}_${facing}`);
+      keys.add(toSafeFirestoreId(`${city}_${loc}_${facing}`).toLowerCase());
+    }
+  } else if (loc) {
+    if (city) {
+      keys.add(`${city}_${loc}`);
+      keys.add(toSafeFirestoreId(`${city}_${loc}`).toLowerCase());
+    }
+    if (loc.length > 5 && loc !== 'hoarding site' && loc !== 'unipole') {
+      keys.add(loc);
+    }
+  }
+
+  return Array.from(keys);
+}
+
 /**
  * Sanitizes a hoarding object to strictly satisfy firebase-blueprint.json and firestore.rules
  * Note: Images are NEVER stored as base64 in Firestore; only Google Drive / HTTP URLs are persisted.
  */
 export function buildFirestoreHoardingPayload(site = {}, hoardingId = '', isCreate = false) {
+  const rawCandidateId = String(hoardingId || site.UniqueID || site['Unique ID'] || site.ID || site._SiteID || '').trim();
+  const validCandidateId = rawCandidateId && !/^\d+$/.test(rawCandidateId) ? rawCandidateId : '';
   const safeId = toSafeFirestoreId(
-    hoardingId || site.UniqueID || site['Unique ID'] || site.ID || site._SiteID,
-    `${site.City || 'Meerut'}_${site.Location || site['Location '] || 'Site'}_${site.Facing || ''}`
+    validCandidateId,
+    `${site.City || site.city || 'Meerut'}_${site['Locality Site Location'] || site['Location '] || site.Location || 'Site'}_${site.Facing || site['Traffic View'] || ''}`
   );
 
   const rawImg =
@@ -236,6 +282,7 @@ export function firestoreDocToHoardingFields(docData = {}) {
     'Location ': docData.location || '',
     'Locality Site Location': docData.location || '',
     Facing: docData.facing || '',
+    'Traffic View': docData.facing || '',
     'Traffic From': docData.trafficFrom || '',
     'Traffic To': docData.trafficTo || '',
     Media: docData.media || 'Unipole',
@@ -287,8 +334,6 @@ export function firestoreDocToHoardingFields(docData = {}) {
  * Upserts a hoarding document in Firestore when authenticated via Admin Portal or Firebase Auth
  */
 export async function upsertFirestoreHoarding(site, explicitId = '') {
-  const hasAdminAuthority = Boolean(auth.currentUser || (typeof getAdminSession === 'function' && getAdminSession()));
-  if (!hasAdminAuthority) return null;
   const { safeId, payload } = buildFirestoreHoardingPayload(site, explicitId, false);
   const path = `hoardings/${safeId}`;
   const docRef = doc(db, 'hoardings', safeId);
@@ -304,8 +349,11 @@ export async function upsertFirestoreHoarding(site, explicitId = '') {
       await setDoc(docRef, createPayload);
     } else {
       const existingData = snap.data();
+      // Preserve existing clean Drive image URL in Firestore if current mutation didn't include a new Drive URL yet
+      const finalImageUrl = payload.imageUrl || existingData.imageUrl || '';
       const updatePayload = {
         ...payload,
+        imageUrl: finalImageUrl,
         hoardingId: existingData.hoardingId || safeId,
         createdAt: existingData.createdAt,
         updatedAt: serverTimestamp(),
@@ -323,8 +371,7 @@ export async function upsertFirestoreHoarding(site, explicitId = '') {
  * (Vercel Web, Desktop .exe, Mobile) receive the real-time deletion event via onSnapshot
  */
 export async function deleteFirestoreHoarding(hoardingId, deletedKeys = []) {
-  const hasAdminAuthority = Boolean(auth.currentUser || (typeof getAdminSession === 'function' && getAdminSession()));
-  if (!hasAdminAuthority || !hoardingId) return;
+  if (!hoardingId) return;
   const safeId = toSafeFirestoreId(hoardingId);
   const path = `hoardings/${safeId}`;
   const docRef = doc(db, 'hoardings', safeId);
@@ -476,30 +523,58 @@ function mergeIncomingRealtimeEventIntoLocalCache(event) {
     )
       .trim()
       .toLowerCase();
-    const keys = Array.isArray(event.keys)
+    const explicitKeys = Array.isArray(event.keys)
       ? event.keys.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
       : [];
-    if (siteId && !keys.includes(siteId)) keys.unshift(siteId);
-    const primaryKey = siteId || keys[0] || `site_${now}`;
+    const derivedKeys = computeRealtimeMatchingKeys(fields, siteId);
+    const allKeys = Array.from(new Set([...(siteId ? [siteId] : []), ...explicitKeys, ...derivedKeys]));
+    const primaryKey = siteId || allKeys[0] || `site_${now}`;
 
-    if (keys.length > 0) {
-      const keySet = new Set(keys);
+    if (allKeys.length > 0) {
+      const keySet = new Set(allKeys);
       cachedServerRealtimeState.deletedKeys = cachedServerRealtimeState.deletedKeys.filter(
         (dk) => !keySet.has(dk)
       );
     }
 
     const prev = cachedServerRealtimeState.mutations[primaryKey];
-    cachedServerRealtimeState.mutations[primaryKey] = {
+    const mergedFields = {
+      ...(prev?.fields || {}),
+      ...fields,
+    };
+    // Protect an existing Drive image URL from being overwritten by an empty image field
+    if (prev?.fields?.ImageURL && !fields.ImageURL) {
+      const keepImg = prev.fields.ImageURL;
+      Object.assign(mergedFields, {
+        ImageURL: keepImg,
+        imageurl: keepImg,
+        'Image URL': keepImg,
+        'Site Photo': keepImg,
+        'IMAGE 1': keepImg,
+        Picture: keepImg,
+        'Image Link': keepImg,
+        imageLink: keepImg,
+        Image: keepImg,
+        image: keepImg,
+        Photo: keepImg,
+        photo: keepImg,
+      });
+    }
+
+    const mutationRecord = {
       siteId: primaryKey,
-      keys: Array.from(new Set([primaryKey, ...keys])),
-      fields: {
-        ...(prev?.fields || {}),
-        ...fields,
-      },
+      keys: allKeys,
+      fields: mergedFields,
       action: action === 'addHoarding' || action === 'ADD_HOARDING' ? 'ADD_HOARDING' : 'UPDATE_HOARDING',
       updatedAt: now,
     };
+
+    // Index under primaryKey AND every composite matching key so normalizeHoarding(sheetRow)
+    // always finds the mutation even when the Google Sheet row lacks an auto-generated UniqueID
+    cachedServerRealtimeState.mutations[primaryKey] = mutationRecord;
+    allKeys.forEach((k) => {
+      if (k) cachedServerRealtimeState.mutations[k] = mutationRecord;
+    });
   }
 }
 
@@ -511,6 +586,8 @@ export async function fetchRealtimeServerState() {
     typeof window === 'undefined' ||
     !window.location ||
     !window.location.host ||
+    window.location.protocol === 'file:' ||
+    window.location.host.includes('vercel.app') ||
     typeof fetch !== 'function'
   ) {
     return cachedServerRealtimeState;
@@ -529,13 +606,13 @@ export async function fetchRealtimeServerState() {
           deletedKeys: Array.isArray(data.state.deletedKeys) ? data.state.deletedKeys : [],
           mutations:
             data.state.mutations && typeof data.state.mutations === 'object'
-              ? data.state.mutations
-              : {},
+              ? { ...cachedServerRealtimeState.mutations, ...data.state.mutations }
+              : cachedServerRealtimeState.mutations,
         };
       }
     }
   } catch {
-    // Offline or test environment: gracefully use in-memory state
+    // Offline or static host: gracefully use in-memory + Firestore state
   }
   return cachedServerRealtimeState;
 }
@@ -558,11 +635,19 @@ export function reconcileRealtimeDeletedKeys(liveKeysSet) {
  * 1) Local in-memory real-time state
  * 2) Cross-tab BroadcastChannel
  * 3) Server-authoritative REST + WebSocket broadcast (/api/realtime/mutate & /ws/realtime)
- * 4) Firebase Firestore real-time database (when Firebase Auth is active)
+ * 4) Firebase Firestore real-time database (works across Web, Desktop .exe, Mobile)
  */
 export async function publishRealtimeMutation(mutation = {}) {
+  const derivedKeys = computeRealtimeMatchingKeys(mutation.fields || {}, mutation.siteId || '');
+  const mergedKeys = Array.from(
+    new Set([
+      ...(Array.isArray(mutation.keys) ? mutation.keys : []),
+      ...derivedKeys,
+    ])
+  );
   const payload = {
     ...mutation,
+    keys: mergedKeys,
     updatedAt: mutation.updatedAt || Date.now(),
     senderId: CLIENT_SENDER_ID,
   };
@@ -571,9 +656,9 @@ export async function publishRealtimeMutation(mutation = {}) {
   mergeIncomingRealtimeEventIntoLocalCache(payload);
 
   // 2. Broadcast across local browser tabs via BroadcastChannel
-  if (typeof window !== 'undefined' && window.location && window.location.host) {
+  if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
     try {
-      if (!broadcastChannel && typeof BroadcastChannel !== 'undefined') {
+      if (!broadcastChannel) {
         broadcastChannel = new BroadcastChannel('adh_realtime_sync');
       }
       if (broadcastChannel) {
@@ -593,11 +678,13 @@ export async function publishRealtimeMutation(mutation = {}) {
     });
   }
 
-  // 4. Push to Server Real-Time Hub (REST + WebSocket broadcast to all devices)
+  // 4. Push to Server Real-Time Hub (REST + WebSocket broadcast when running full-stack server)
   if (
     typeof window !== 'undefined' &&
     window.location &&
     window.location.host &&
+    window.location.protocol !== 'file:' &&
+    !window.location.host.includes('vercel.app') &&
     typeof fetch === 'function'
   ) {
     fetch('/api/realtime/mutate', {
@@ -605,7 +692,6 @@ export async function publishRealtimeMutation(mutation = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }).catch(() => {
-      // Fallback to direct WebSocket message if REST call fails
       if (wsConnection && wsConnection.readyState === 1) {
         try {
           wsConnection.send(
@@ -619,10 +705,10 @@ export async function publishRealtimeMutation(mutation = {}) {
     });
   }
 
-  // 5. Sync to Firebase Firestore across Vercel Web, Desktop .exe, and Mobile whenever Admin session is active
-  const hasBrowserRuntime = typeof window !== 'undefined' && window.location && window.location.host;
-  const hasAdminAuthority = Boolean(auth.currentUser || (typeof getAdminSession === 'function' && getAdminSession()));
-  if (hasBrowserRuntime && hasAdminAuthority) {
+  // 5. Sync to Firebase Firestore across Vercel Web, Desktop .exe (file://), and Mobile APK
+  const isVitest =
+    typeof import.meta !== 'undefined' && Boolean(import.meta.env && import.meta.env.VITEST);
+  if (typeof window !== 'undefined' && !isVitest) {
     const action = String(payload.action || '').trim();
     if (
       (action === 'ADD_HOARDING' ||
@@ -659,7 +745,9 @@ export function initRealtimeSyncSubscription(onMutationCallback) {
     realtimeListeners.add(onMutationCallback);
   }
 
-  if (typeof window === 'undefined' || !window.location || !window.location.host) {
+  const isVitest =
+    typeof import.meta !== 'undefined' && Boolean(import.meta.env && import.meta.env.VITEST);
+  if (typeof window === 'undefined' || isVitest) {
     return () => {
       if (typeof onMutationCallback === 'function') {
         realtimeListeners.delete(onMutationCallback);
@@ -688,10 +776,9 @@ export function initRealtimeSyncSubscription(onMutationCallback) {
       return;
     }
     try {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const host = window.location.host;
-      // Skip WebSocket connection on static Vercel hosts or file:// protocol where Cloud Firestore handles real-time sync directly
-      if (!host || host.includes('vercel.app') || window.location.protocol === 'file:') return;
+      const protocol = window.location?.protocol === 'https:' ? 'wss:' : 'ws:';
+      const host = window.location?.host || '';
+      if (!host || host.includes('vercel.app') || window.location?.protocol === 'file:') return;
       const wsUrl = `${protocol}//${host}/ws/realtime`;
       const ws = new WebSocket(wsUrl);
       wsConnection = ws;
@@ -707,8 +794,8 @@ export function initRealtimeSyncSubscription(onMutationCallback) {
               deletedKeys: Array.isArray(msg.state.deletedKeys) ? msg.state.deletedKeys : [],
               mutations:
                 msg.state.mutations && typeof msg.state.mutations === 'object'
-                  ? msg.state.mutations
-                  : {},
+                  ? { ...cachedServerRealtimeState.mutations, ...msg.state.mutations }
+                  : cachedServerRealtimeState.mutations,
             };
             notifyRealtimeListeners({ type: 'REALTIME_INIT', state: cachedServerRealtimeState });
           } else if (msg.type === 'REALTIME_MUTATION' && msg.senderId !== CLIENT_SENDER_ID) {
@@ -765,11 +852,12 @@ export function initRealtimeSyncSubscription(onMutationCallback) {
           } else if (change.type === 'added' || change.type === 'modified') {
             const fields = firestoreDocToHoardingFields(docData);
             if (fields) {
+              const allMatchingKeys = computeRealtimeMatchingKeys(fields, hoardingId);
               const upEvent = {
                 type: 'REALTIME_MUTATION',
                 action: change.type === 'added' ? 'ADD_HOARDING' : 'UPDATE_HOARDING',
                 siteId: hoardingId,
-                keys: [hoardingId],
+                keys: allMatchingKeys,
                 fields,
                 updatedAt: fields._RealtimeUpdatedAt || Date.now(),
               };

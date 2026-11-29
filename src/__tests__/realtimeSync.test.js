@@ -126,4 +126,31 @@ describe('Hybrid Real-Time Inventory Sync & Google Drive Image Engine', () => {
   it('generates safe Firestore document IDs matching blueprint regex', () => {
     expect(toSafeFirestoreId('Meerut / Begum Bridge #1')).toBe('Meerut_Begum_Bridge_1');
   });
+
+  it('indexes real-time updates under composite location+facing keys so Google Sheet rows without UniqueID (e.g. Abulane Entrance / Zero Mile) immediately update across Desktop and Web', async () => {
+    const driveImage = 'https://lh3.googleusercontent.com/d/1AbulanePortraitDriveFileId';
+    const { payload, safeId } = buildFirestoreHoardingPayload({
+      City: 'Meerut',
+      Locality: 'Begum Bridge',
+      Location: 'Abulane Entrance',
+      Facing: 'Zero Mile',
+      STATUS: 'Available',
+      ImageURL: driveImage,
+      'Rental Per Month': 40000,
+    });
+
+    const fieldsFromFirestore = firestoreDocToHoardingFields(payload);
+    await publishRealtimeMutation({
+      action: 'UPDATE_HOARDING',
+      siteId: safeId.toLowerCase(),
+      fields: fieldsFromFirestore,
+      notifySelf: true,
+    });
+
+    const state = getCachedRealtimeServerState();
+    // Both the Firestore safeId AND the raw Google Sheet composite keys must resolve to the updated Drive image
+    expect(state.mutations['meerut_abulane entrance_zero mile']?.fields?.ImageURL).toBe(driveImage);
+    expect(state.mutations['abulane entrance_zero mile']?.fields?.ImageURL).toBe(driveImage);
+    expect(state.mutations['meerut_abulane_entrance_zero_mile']?.fields?.ImageURL).toBe(driveImage);
+  });
 });

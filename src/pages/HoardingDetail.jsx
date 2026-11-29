@@ -335,6 +335,32 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
                 imageKeys.forEach(key => delete syncPayloadFields[key]);
             }
 
+            let resolvedDriveUrl = '';
+            if (fileData) {
+                try {
+                    const pureRes = await syncToGoogleSheet({
+                        action: 'pureUpload',
+                        fileData: fileData,
+                        mimeType: mimeType || 'image/jpeg',
+                        siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location || '',
+                        city: fullUpdatedFields.City || hoarding.City || 'Meerut',
+                        locality: fullUpdatedFields.Locality || hoarding.Locality || ''
+                    });
+                    resolvedDriveUrl = pureRes?.url || pureRes?.imageUrl || pureRes?.result?.url || '';
+                } catch {}
+            }
+
+            if (resolvedDriveUrl) {
+                const direct = getDirectDriveLink(resolvedDriveUrl) || resolvedDriveUrl;
+                imageKeys.forEach(k => {
+                    fullUpdatedFields[k] = direct;
+                    syncPayloadFields[k] = direct;
+                });
+            }
+
+            // Broadcast immediately with real Drive URL if pureUpload succeeded
+            recordLocalSiteEdit(hoarding, fullUpdatedFields);
+
             const syncRes = await syncToGoogleSheet({
                 action: 'updateHoarding',
                 siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location,
@@ -342,11 +368,11 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
                 sl: targetSL,
                 facing: formData.Facing || hoarding.Facing || '',
                 fields: syncPayloadFields,
-                fileData: fileData,
+                fileData: resolvedDriveUrl ? null : fileData,
                 mimeType: mimeType
             });
 
-            const driveUrl = syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
+            const driveUrl = resolvedDriveUrl || syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
             const finalImgUrl = driveUrl ? getDirectDriveLink(driveUrl) : updatedImageURL;
             if (finalImgUrl) {
                 imageKeys.forEach(k => { fullUpdatedFields[k] = finalImgUrl; });
@@ -551,6 +577,24 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
             const targetId = hoarding.UniqueID || hoarding["Unique ID"] || hoarding.ID || hoarding._SiteID || '';
             const targetFacing = String(hoarding.Facing || hoarding["Traffic View"] || '').trim();
 
+            let resolvedDriveUrl = '';
+            try {
+                const pureRes = await syncToGoogleSheet({
+                    action: 'pureUpload',
+                    fileData: fileData,
+                    mimeType: mimeType,
+                    siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location || '',
+                    city: hoarding.City || 'Meerut',
+                    locality: hoarding.Locality || ''
+                });
+                resolvedDriveUrl = pureRes?.url || pureRes?.imageUrl || pureRes?.result?.url || '';
+            } catch {}
+
+            if (resolvedDriveUrl && mode !== 'archive') {
+                const direct = getDirectDriveLink(resolvedDriveUrl) || resolvedDriveUrl;
+                imgKeys.forEach(k => { cleanHoardingFields[k] = direct; });
+            }
+
             // 🔄 REAL-TIME SYNC
             const syncRes = await syncToGoogleSheet({
                 action: 'updateHoarding',
@@ -559,12 +603,12 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
                 sl: targetSL,
                 facing: targetFacing,
                 fields: cleanHoardingFields,
-                fileData: fileData,
+                fileData: (resolvedDriveUrl && mode !== 'archive') ? null : fileData,
                 mimeType: mimeType,
                 mode: mode
             });
 
-            const driveUrl = syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
+            const driveUrl = resolvedDriveUrl || syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
             const finalImgUrl = driveUrl ? getDirectDriveLink(driveUrl) : fileData;
 
             const imageFieldUpdates = {};

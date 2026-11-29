@@ -387,8 +387,10 @@ export const normalizeHoarding = (item) => {
 
   // 🛡️ Apply recent local & real-time database site/image edits so stale GViz CSV caches or version reloads never revert an updated image or field
   const localSiteEdits = typeof window !== 'undefined' ? getLocalSiteEdits() : {};
-  const hasBrowserHost = typeof window !== 'undefined' && window.location && window.location.host;
-  const realtimeServerMutations = hasBrowserHost ? (getCachedRealtimeServerState()?.mutations || {}) : {};
+  const isVitest =
+    typeof import.meta !== 'undefined' && Boolean(import.meta.env && import.meta.env.VITEST);
+  const realtimeServerMutations =
+    typeof window !== 'undefined' && !isVitest ? getCachedRealtimeServerState()?.mutations || {} : {};
   let localEdit = null;
   for (const k of candidateKeys) {
     if (localSiteEdits[k]) {
@@ -441,6 +443,18 @@ export const normalizeHoarding = (item) => {
     if (localEdit.Latitude !== undefined && localEdit.Latitude !== '') effectiveLat = localEdit.Latitude;
     if (localEdit.Longitude !== undefined && localEdit.Longitude !== '') effectiveLng = localEdit.Longitude;
     if (localEdit.Visual_Landmarks) effectiveVisualLandmarks = String(localEdit.Visual_Landmarks).trim();
+    if (!localBooking && localEdit.STATUS) {
+      status = localEdit.STATUS;
+      if (status === 'Available') {
+        bookedBy = '';
+        bookingStart = '';
+        bookingEnd = '';
+      } else {
+        bookedBy = localEdit.BookedBy ?? bookedBy;
+        bookingStart = localEdit.BookingStart ?? bookingStart;
+        bookingEnd = localEdit.BookingEnd ?? bookingEnd;
+      }
+    }
   }
 
   return {
@@ -2140,8 +2154,10 @@ export const getDeletedSites = () => {
   try {
     const raw = localStorage.getItem('deleted_sites_cache');
     const localList = raw ? JSON.parse(raw) : [];
-    const hasBrowserHost = typeof window !== 'undefined' && window.location && window.location.host;
-    const serverDeleted = hasBrowserHost ? (getCachedRealtimeServerState()?.deletedKeys || []) : [];
+    const isVitest =
+      typeof import.meta !== 'undefined' && Boolean(import.meta.env && import.meta.env.VITEST);
+    const serverDeleted =
+      typeof window !== 'undefined' && !isVitest ? getCachedRealtimeServerState()?.deletedKeys || [] : [];
     return new Set([...(Array.isArray(localList) ? localList : []), ...serverDeleted]);
   } catch {
     return new Set();
