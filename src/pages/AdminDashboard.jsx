@@ -5680,10 +5680,18 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                     }
                 }
 
+                const fallbackLocalFileData = (!replacementImage.fileData && /^data:image\//i.test(String(upload.ImageURL || '')))
+                    ? { fileData: upload.ImageURL, mimeType: 'image/jpeg' }
+                    : (!replacementImage.fileData && /^https?:\/\//i.test(String(upload.ImageURL || '')))
+                        ? { imageUrl: upload.ImageURL }
+                        : {};
+
                 await reviewStaffPhoto(upload.UploadId, reviewAction, siteName, {
+                    ...(upload.CapturedAt ? { capturedAt: upload.CapturedAt } : {}),
                     ...(resolvedSL ? { sl: resolvedSL } : {}),
                     ...(resolvedSiteId ? { siteId: resolvedSiteId } : {}),
                     ...(resolvedFacing ? { facing: resolvedFacing } : {}),
+                    ...fallbackLocalFileData,
                     ...replacementImage,
                     ...(visualLandmarks ? { visualLandmarks } : {})
                 });

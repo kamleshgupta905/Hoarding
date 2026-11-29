@@ -1514,7 +1514,7 @@ function staffUploadPhoto(data) {
     }
   }
 
-  var uploadId = Utilities.getUuid();
+  var uploadId = String(data.clientUploadId || data.uploadId || '').trim() || Utilities.getUuid();
   var capturedAt = data.capturedAt || new Date().toISOString();
   getStaffUploadsSheet().appendRow([
     uploadId, capturedAt, new Date().toISOString(), latitude === null ? '' : latitude,
@@ -1539,11 +1539,41 @@ function reviewStaffUpload(data) {
   var idxApproved = headers.indexOf('ApprovedSite');
   var idxReviewed = headers.indexOf('ReviewedAt');
   var idxPrevious = headers.indexOf('PreviousImageURL');
+  var idxCaptured = headers.indexOf('CapturedAt');
   var rowIndex = -1;
   for (var i = 1; i < values.length; i++) {
-    if (values[i][idxId] === data.uploadId) { rowIndex = i + 1; break; }
+    if (values[i][idxId] === data.uploadId || (data.capturedAt && idxCaptured !== -1 && String(values[i][idxCaptured]) === String(data.capturedAt))) {
+      rowIndex = i + 1;
+      break;
+    }
   }
-  if (rowIndex === -1) return res({ success: false, error: 'Upload not found' });
+  if (rowIndex === -1) {
+    if ((data.reviewAction === 'approve' || data.reviewAction === 'historyOnly') && data.siteName && (data.fileData || data.imageUrl)) {
+      var fallbackUrl = data.imageUrl || '';
+      if (data.fileData) {
+        fallbackUrl = uploadImageToDrive({
+          fileData: data.fileData,
+          mimeType: data.mimeType || 'image/jpeg',
+          siteName: String(data.siteName || 'Staff_Capture').trim()
+        });
+      }
+      if (fallbackUrl) {
+        var directRes = updateSitePhotoFromStaff(String(data.siteName).trim(), fallbackUrl, data.reviewAction === 'historyOnly', data.siteStatus, data.visualLandmarks, {
+          sl: data.sl || '',
+          siteId: data.siteId || '',
+          facing: data.facing || ''
+        });
+        if (directRes.success) {
+          bumpChangeVersion_('staff:review-photo', data.uploadId);
+          return res({ success: true });
+        }
+      }
+    }
+    if (data.reviewAction === 'reject') {
+      return res({ success: true, action: 'reject', deleted: true });
+    }
+    return res({ success: false, error: 'Upload not found' });
+  }
 
   var action = data.reviewAction;
   var siteName = String(data.siteName || '').trim();

@@ -213,14 +213,64 @@ function createApplicationMenu() {
     Menu.setApplicationMenu(menu);
 }
 
+function compareSemver(a, b) {
+    const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+        if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+        if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+    }
+    return 0;
+}
+
+async function checkPortableVersionUpdate(isManual = false) {
+    try {
+        const https = require('https');
+        const info = await new Promise((resolve, reject) => {
+            https.get(`https://hoarding-hd9a.vercel.app/version.json?_t=${Date.now()}`, (res) => {
+                let raw = '';
+                res.on('data', (chunk) => { raw += chunk; });
+                res.on('end', () => {
+                    try { resolve(JSON.parse(raw)); } catch (e) { reject(e); }
+                });
+            }).on('error', reject);
+        });
+        if (info?.version && compareSemver(info.version, app.getVersion()) > 0) {
+            const choice = await dialog.showMessageBox(mainWindow, {
+                type: 'info',
+                title: 'New Desktop Version Available',
+                message: `Heera Advertising Admin v${info.version} is available (Current: v${app.getVersion()}).`,
+                detail: 'Portable .exe cannot auto-install in place. Download the Setup (.exe) installer once to enable automatic silent updates.',
+                buttons: ['Download Latest Release', 'Later'],
+                defaultId: 0
+            });
+            if (choice.response === 0) {
+                shell.openExternal('https://github.com/kamleshgupta905/hoarding-desktop-releases/releases/latest');
+            }
+            return true;
+        }
+        if (isManual && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('update-not-available', { version: app.getVersion() });
+        }
+    } catch (e) {
+        logToFile('WARN', 'Portable update check notice', e?.message || String(e));
+    }
+    return false;
+}
+
 // 🚀 Zero-Touch Automated Silent Background Updater (Public GitHub Releases)
 function checkForUpdatesSilently() {
+    if (process.env.PORTABLE_EXECUTABLE_DIR) {
+        setTimeout(() => checkPortableVersionUpdate(false), 3000);
+        return;
+    }
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.allowPrerelease = false;
     // ⚡ CRITICAL: Disable differential download so updater streams the full setup .exe directly
     // GitHub Releases CDN stalls/hangs on multi-range blockmap requests in electron-updater
     autoUpdater.disableDifferentialDownload = true;
+    autoUpdater.requestHeaders = { 'Cache-Control': 'no-cache' };
     try {
         autoUpdater.setFeedURL({
             provider: 'github',
@@ -232,21 +282,26 @@ function checkForUpdatesSilently() {
     // Check silently on startup after 2.5s
     setTimeout(() => {
         autoUpdater.checkForUpdatesAndNotify().catch(err => {
-            console.log('[AutoUpdater Startup Notice]:', err.message);
+            logToFile('WARN', 'AutoUpdater startup notice', err.message);
         });
     }, 2500);
 
     // Continuous background check every 15 minutes
     setInterval(() => {
         autoUpdater.checkForUpdatesAndNotify().catch(err => {
-            console.log('[AutoUpdater Periodic Notice]:', err.message);
+            logToFile('WARN', 'AutoUpdater periodic notice', err.message);
         });
     }, 15 * 60 * 1000);
 }
 
 function checkForUpdatesManually() {
+    if (process.env.PORTABLE_EXECUTABLE_DIR) {
+        checkPortableVersionUpdate(true);
+        return;
+    }
     autoUpdater.autoDownload = true;
     autoUpdater.disableDifferentialDownload = true;
+    autoUpdater.requestHeaders = { 'Cache-Control': 'no-cache' };
     try {
         autoUpdater.setFeedURL({
             provider: 'github',

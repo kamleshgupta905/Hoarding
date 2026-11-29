@@ -2222,11 +2222,20 @@ export const fetchStaffUploads = async () => {
           }))
       : [];
 
-    // Merge remote with local items
+    // Merge remote with local items (deduplicate by UploadId or CapturedAt + Coordinates)
     const map = new Map();
-    remoteList.forEach(item => map.set(item.UploadId, item));
+    const remoteSignatures = new Set();
+    remoteList.forEach(item => {
+      map.set(item.UploadId, item);
+      if (item.CapturedAt) {
+        remoteSignatures.add(`${item.CapturedAt}|${Number(item.Latitude || 0).toFixed(5)}|${Number(item.Longitude || 0).toFixed(5)}`);
+      }
+    });
     localList.forEach(item => {
-      if (!map.has(item.UploadId)) {
+      const sig = item.CapturedAt
+        ? `${item.CapturedAt}|${Number(item.Latitude || 0).toFixed(5)}|${Number(item.Longitude || 0).toFixed(5)}`
+        : '';
+      if (!map.has(item.UploadId) && (!sig || !remoteSignatures.has(sig))) {
         map.set(item.UploadId, item);
       }
     });
@@ -2251,6 +2260,21 @@ export const uploadStaffPhoto = async (payload) => {
 export const reviewStaffPhoto = async (uploadId, reviewAction, siteName = '', replacementImage = {}) => {
   if (reviewAction === 'reject') {
     deleteLocalStaffUpload(uploadId);
+  } else {
+    try {
+      const list = getLocalStaffUploads().map(item =>
+        item.UploadId === uploadId
+          ? {
+              ...item,
+              Status: reviewAction === 'approve' ? 'APPROVED' : 'HISTORY_ONLY',
+              Decision: reviewAction === 'approve' ? 'MANUAL_APPROVAL' : 'MANUAL_HISTORY_ONLY',
+              ApprovedSite: siteName || item.SuggestedSite || '',
+              ReviewedAt: new Date().toISOString()
+            }
+          : item
+      );
+      localStorage.setItem('adh_local_staff_uploads', JSON.stringify(list));
+    } catch {}
   }
   await syncToGoogleSheet({
     action: 'reviewStaffUpload',

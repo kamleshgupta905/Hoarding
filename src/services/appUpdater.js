@@ -80,10 +80,16 @@ export const performLiveAppUpdate = async (remoteInfo, onProgress) => {
     onProgress?.({ percent: 45, status: 'Downloading latest code & assets...' });
     
     // Purge browser and service worker caches
-    if ('caches' in window) {
+    if (typeof caches !== 'undefined') {
       try {
         const cacheNames = await caches.keys();
         await Promise.all(cacheNames.map(name => caches.delete(name)));
+      } catch {}
+    }
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistrations) {
+      try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.update().catch(() => {})));
       } catch {}
     }
 
