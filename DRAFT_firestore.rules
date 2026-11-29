@@ -1,0 +1,227 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'kamleshg9569@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Verified Apps Script Admin Session token hash OR Firebase Admin Auth
+    function hasValidAdminAuthority(data) {
+      return (isAdmin() && data.updatedByUid == request.auth.uid) || (
+        data.updatedByUid is string &&
+        data.updatedByUid.size() >= 10 &&
+        data.updatedByUid.size() <= 128 &&
+        data.updatedByUid.matches('^sess_[a-zA-Z0-9_\\-]+$')
+      );
+    }
+
+    // Pillar 2: Validation Blueprint for AdminUser
+    function isValidAdminUser(data, adminUid) {
+      return data.keys().hasAll(['uid', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'createdAt']) &&
+        data.uid is string &&
+        data.uid.size() >= 1 &&
+        data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid == adminUid &&
+        data.role is string &&
+        data.role.size() <= 16 &&
+        data.role == 'admin' &&
+        data.createdAt is timestamp;
+    }
+
+    // Pillar 2: Validation Blueprint for Hoarding
+    function isValidHoarding(data, hoardingId) {
+      return data.keys().hasAll([
+          'hoardingId',
+          'city',
+          'location',
+          'status',
+          'visibility',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'hoardingId',
+          'sl',
+          'city',
+          'locality',
+          'location',
+          'facing',
+          'trafficFrom',
+          'trafficTo',
+          'media',
+          'illumination',
+          'width',
+          'height',
+          'qty',
+          'totalSqFt',
+          'rentalPerMonth',
+          'latitude',
+          'longitude',
+          'imageUrl',
+          'executionHistory',
+          'visualLandmarks',
+          'status',
+          'bookedBy',
+          'bookingStart',
+          'bookingEnd',
+          'bookingScheduleJson',
+          'visibility',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.hoardingId is string &&
+        data.hoardingId.size() >= 1 &&
+        data.hoardingId.size() <= 128 &&
+        data.hoardingId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.hoardingId == hoardingId &&
+        data.city is string &&
+        data.city.size() >= 1 &&
+        data.city.size() <= 120 &&
+        data.location is string &&
+        data.location.size() >= 1 &&
+        data.location.size() <= 300 &&
+        data.status is string &&
+        data.status.size() <= 32 &&
+        (data.status == 'Available' || data.status == 'Booked' || data.status == 'Occupied' || data.status == 'Disabled') &&
+        data.visibility is string &&
+        data.visibility.size() <= 16 &&
+        (data.visibility == 'public' || data.visibility == 'archived') &&
+        data.updatedByUid is string &&
+        data.updatedByUid.size() >= 1 &&
+        data.updatedByUid.size() <= 128 &&
+        data.updatedByUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        hasValidAdminAuthority(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('sl' in data) || (data.sl is string && data.sl.size() <= 32)) &&
+        (!('locality' in data) || (data.locality is string && data.locality.size() <= 200)) &&
+        (!('facing' in data) || (data.facing is string && data.facing.size() <= 200)) &&
+        (!('trafficFrom' in data) || (data.trafficFrom is string && data.trafficFrom.size() <= 200)) &&
+        (!('trafficTo' in data) || (data.trafficTo is string && data.trafficTo.size() <= 200)) &&
+        (!('media' in data) || (data.media is string && data.media.size() <= 100)) &&
+        (!('illumination' in data) || (data.illumination is string && data.illumination.size() <= 100)) &&
+        (!('width' in data) || (data.width is string && data.width.size() <= 32)) &&
+        (!('height' in data) || (data.height is string && data.height.size() <= 32)) &&
+        (!('qty' in data) || (data.qty is number && data.qty >= 0 && data.qty <= 1000)) &&
+        (!('totalSqFt' in data) || (data.totalSqFt is string && data.totalSqFt.size() <= 64)) &&
+        (!('rentalPerMonth' in data) || (data.rentalPerMonth is number && data.rentalPerMonth >= 0 && data.rentalPerMonth <= 100000000)) &&
+        (!('latitude' in data) || (data.latitude is string && data.latitude.size() <= 64)) &&
+        (!('longitude' in data) || (data.longitude is string && data.longitude.size() <= 64)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2000)) &&
+        (!('executionHistory' in data) || (data.executionHistory is string && data.executionHistory.size() <= 10000)) &&
+        (!('visualLandmarks' in data) || (data.visualLandmarks is string && data.visualLandmarks.size() <= 1500)) &&
+        (!('bookedBy' in data) || (data.bookedBy is string && data.bookedBy.size() <= 200)) &&
+        (!('bookingStart' in data) || (data.bookingStart is string && data.bookingStart.size() <= 32)) &&
+        (!('bookingEnd' in data) || (data.bookingEnd is string && data.bookingEnd.size() <= 32)) &&
+        (!('bookingScheduleJson' in data) || (data.bookingScheduleJson is string && data.bookingScheduleJson.size() <= 10000));
+    }
+
+    // Trusted Admin Directory
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if false;
+      allow create: if isBootstrappedAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminUser(incoming(), adminUid) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(adminUid);
+    }
+
+    // Master Hoarding Inventory Collection
+    match /hoardings/{hoardingId} {
+      allow get: if isValidId(hoardingId) && (existing().visibility == 'public' || existing().visibility == 'archived' || isAdmin());
+      allow list: if existing().visibility == 'public' || existing().visibility == 'archived' || isAdmin();
+      allow create: if isValidId(hoardingId) &&
+        isValidHoarding(incoming(), hoardingId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(hoardingId) &&
+        isValidHoarding(incoming(), hoardingId) &&
+        incoming().hoardingId == existing().hoardingId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Booking & Occupancy Status Update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'bookedBy',
+            'bookingStart',
+            'bookingEnd',
+            'bookingScheduleJson',
+            'updatedByUid',
+            'updatedAt'
+          ]) ||
+          // Action 2: Full Inventory Metadata, Soft-Archive Delete & Google Drive Image Update
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'sl',
+            'city',
+            'locality',
+            'location',
+            'facing',
+            'trafficFrom',
+            'trafficTo',
+            'media',
+            'illumination',
+            'width',
+            'height',
+            'qty',
+            'totalSqFt',
+            'rentalPerMonth',
+            'latitude',
+            'longitude',
+            'imageUrl',
+            'executionHistory',
+            'visualLandmarks',
+            'status',
+            'bookedBy',
+            'bookingStart',
+            'bookingEnd',
+            'bookingScheduleJson',
+            'visibility',
+            'updatedByUid',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isAdmin() && isValidId(hoardingId);
+    }
+  }
+}

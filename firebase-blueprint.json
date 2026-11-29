@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "Hoarding": {
+      "title": "Hoarding",
+      "description": "Outdoor advertising hoarding inventory site with location, media specifications, Google Drive image URL, and booking status.",
+      "type": "object",
+      "properties": {
+        "hoardingId": {
+          "type": "string",
+          "description": "Unique identifier for the hoarding site.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sl": {
+          "type": "string",
+          "description": "Serial number of the site in the master sheet.",
+          "maxLength": 32
+        },
+        "city": {
+          "type": "string",
+          "description": "City where the hoarding is located.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "locality": {
+          "type": "string",
+          "description": "Area or locality within the city.",
+          "maxLength": 200
+        },
+        "location": {
+          "type": "string",
+          "description": "Full site location name and landmark.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "facing": {
+          "type": "string",
+          "description": "Traffic facing direction of the hoarding.",
+          "maxLength": 200
+        },
+        "trafficFrom": {
+          "type": "string",
+          "description": "Origin direction of approaching traffic.",
+          "maxLength": 200
+        },
+        "trafficTo": {
+          "type": "string",
+          "description": "Destination direction of approaching traffic.",
+          "maxLength": 200
+        },
+        "media": {
+          "type": "string",
+          "description": "Media structure type (e.g., Unipole, Billboard, Gantry).",
+          "maxLength": 100
+        },
+        "illumination": {
+          "type": "string",
+          "description": "Illumination format (Front Lit, Back Lit, Non Lit).",
+          "maxLength": 100
+        },
+        "width": {
+          "type": "string",
+          "description": "Width in feet.",
+          "maxLength": 32
+        },
+        "height": {
+          "type": "string",
+          "description": "Height in feet.",
+          "maxLength": 32
+        },
+        "qty": {
+          "type": "number",
+          "description": "Number of display units."
+        },
+        "totalSqFt": {
+          "type": "string",
+          "description": "Total area in square feet.",
+          "maxLength": 64
+        },
+        "rentalPerMonth": {
+          "type": "number",
+          "description": "Monthly rental price in INR."
+        },
+        "latitude": {
+          "type": "string",
+          "description": "GPS latitude coordinate.",
+          "maxLength": 64
+        },
+        "longitude": {
+          "type": "string",
+          "description": "GPS longitude coordinate.",
+          "maxLength": 64
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Google Drive direct image URL generated via Google Apps Script.",
+          "maxLength": 2000
+        },
+        "executionHistory": {
+          "type": "string",
+          "description": "Comma-separated pipe-delimited Google Drive proof history entries.",
+          "maxLength": 10000
+        },
+        "visualLandmarks": {
+          "type": "string",
+          "description": "Visual landmarks and structural description.",
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "description": "Live occupancy status.",
+          "enum": ["Available", "Booked", "Occupied", "Disabled"],
+          "maxLength": 32
+        },
+        "bookedBy": {
+          "type": "string",
+          "description": "Client name holding the active booking.",
+          "maxLength": 200
+        },
+        "bookingStart": {
+          "type": "string",
+          "description": "Start date of current booking (YYYY-MM-DD).",
+          "maxLength": 32
+        },
+        "bookingEnd": {
+          "type": "string",
+          "description": "End date of current booking (YYYY-MM-DD).",
+          "maxLength": 32
+        },
+        "bookingScheduleJson": {
+          "type": "string",
+          "description": "Serialized multi-slot booking schedule.",
+          "maxLength": 10000
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Document access scope for public catalog queries.",
+          "enum": ["public", "archived"],
+          "maxLength": 16
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator who last wrote the record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the site record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the site record was last modified."
+        }
+      },
+      "required": [
+        "hoardingId",
+        "city",
+        "location",
+        "status",
+        "visibility",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator directory entry for role-based access control.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Assigned role identifier.",
+          "enum": ["admin"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp."
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/hoardings/{hoardingId}": {
+      "schema": "Hoarding",
+      "description": "Master real-time hoarding inventory synced with Google Sheets and Google Drive image links."
+    },
+    "/admins/{adminUid}": {
+      "schema": "AdminUser",
+      "description": "Trusted admin registry used by security rules to verify administrative privileges."
+    }
+  }
+}

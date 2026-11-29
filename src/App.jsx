@@ -9,7 +9,8 @@ import Footer from './components/Footer';
 import AdminLogin from './pages/AdminLogin';
 import AppAutoUpdater from './components/AppAutoUpdater';
 import { getAdminSession } from './services/secureApi';
-import { fetchHoardings, getLocalBookings, getLocalSchedules, getSiteBookingKeys, getLocalHistory, resolveSiteLiveStatus, pruneLocalHistory, pruneLocalAddedSites, getDeletedSites, getLocalSiteEdits, pruneLocalSiteEdits } from './services/dataService';
+import { fetchHoardings, normalizeHoarding, getLocalBookings, getLocalSchedules, getSiteBookingKeys, getLocalHistory, resolveSiteLiveStatus, pruneLocalHistory, pruneLocalAddedSites, getDeletedSites, getLocalSiteEdits, pruneLocalSiteEdits } from './services/dataService';
+import { initRealtimeSyncSubscription, getCachedRealtimeServerState } from './services/firebaseService';
 
 // Helper to auto-recover dynamic imports when a new build is deployed on Vercel
 const lazyWithRetry = (componentImport) =>
@@ -267,21 +268,44 @@ function App() {
       });
     }
 
+    // Merge any newly added sites from the real-time server/Firestore store that haven't appeared in the sheet CSV yet
+    try {
+      const rtMutations = getCachedRealtimeServerState()?.mutations || {};
+      Object.values(rtMutations).forEach((entry) => {
+        if (!entry || entry.action !== 'ADD_HOARDING' || !entry.fields) return;
+        if ((Date.now() - (Number(entry.updatedAt) || 0)) > 15 * 60 * 1000) return;
+        const rtItem = entry.fields;
+        const rtId = String(rtItem.UniqueID || rtItem['Unique ID'] || rtItem.ID || rtItem._SiteID || entry.siteId || '').trim().toLowerCase();
+        const rtName = String(rtItem['Location '] || rtItem.Location || rtItem['Locality Site Location'] || '').trim().toLowerCase();
+        const alreadyPresent = mergedList.some((mItem) => {
+          const mId = String(mItem.UniqueID || mItem['Unique ID'] || mItem.ID || mItem._SiteID || '').trim().toLowerCase();
+          const mName = String(mItem['Location '] || mItem.Location || mItem['Locality Site Location'] || '').trim().toLowerCase();
+          if (rtId && mId && rtId === mId) return true;
+          if (rtName && mName && rtName === mName) return true;
+          return false;
+        });
+        if (!alreadyPresent) {
+          mergedList.push(normalizeHoarding(rtItem));
+        }
+      });
+    } catch {}
+
     // Overlay active local bookings, multi-slot schedules, local site/image edits, and verification history so remote CDN caching cannot clobber fresh local data
     try {
       const localBookings = getLocalBookings();
       const localHistory = getLocalHistory();
       const localSchedules = getLocalSchedules();
       const localSiteEdits = getLocalSiteEdits();
+      const rtMutations = getCachedRealtimeServerState()?.mutations || {};
 
       for (let i = 0; i < mergedList.length; i++) {
         const item = mergedList[i];
         const keys = getSiteBookingKeys(item);
 
-        // Overlay recent local site/image edits (15-min window) so GViz 5-min CSV cache or version reload never reverts a newly updated photo or field
+        // Overlay recent local or real-time database site/image edits (15-min window) so GViz 5-min CSV cache or version reload never reverts a newly updated photo or field
         const EDIT_WINDOW_MS = 15 * 60 * 1000;
         for (const k of keys) {
-          const le = localSiteEdits[k];
+          const le = localSiteEdits[k] || (rtMutations[k]?.fields ? { ...rtMutations[k].fields, updatedAt: rtMutations[k].updatedAt } : null);
           if (le && (Date.now() - (Number(le.updatedAt) || 0)) < EDIT_WINDOW_MS) {
             const { updatedAt: _u, ...editFields } = le;
             // Do not allow a transient blob: URL in local edits to overwrite a valid remote URL
@@ -479,6 +503,124 @@ function App() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [refreshHoardings]);
+
+  // ⚡ Live Real-Time Subscription (WebSocket + Firestore onSnapshot + BroadcastChannel)
+  useEffect(() => {
+    const unsubscribe = initRealtimeSyncSubscription((event) => {
+      if (!event || typeof event !== 'object') return;
+      const action = String(event.action || '').trim();
+
+      if (action === 'DELETE_ALL_HOARDINGS' || action === 'deleteAllHoardings') {
+        try {
+          localStorage.removeItem('hoardings_cache');
+          localStorage.removeItem('local_added_sites_cache');
+          localStorage.setItem('deleteAll_until', String(Date.now() + 30000));
+        } catch {}
+        setHoardings([]);
+        return;
+      }
+
+      if (
+        action === 'DELETE_HOARDING' ||
+        action === 'BULK_DELETE_HOARDINGS' ||
+        action === 'deleteHoarding' ||
+        action === 'deleteCityHoardings'
+      ) {
+        const delSet = new Set(
+          (Array.isArray(event.deletedKeys) ? event.deletedKeys : [])
+            .map((k) => String(k || '').trim().toLowerCase())
+            .filter(Boolean)
+        );
+        if (event.siteId) delSet.add(String(event.siteId).trim().toLowerCase());
+        if (delSet.size === 0) return;
+
+        setHoardings((prev) => {
+          const next = prev.filter((h) => {
+            if (!h) return false;
+            const hId = String(h.UniqueID || h['Unique ID'] || h.ID || h._SiteID || '').trim().toLowerCase();
+            const hSL = String(h.SL || h['S. No.'] || h['SL NO'] || h.sl || '').trim().toLowerCase();
+            const hCity = String(h.City || h.city || '').trim().toLowerCase();
+            const hName = String(h['Locality Site Location'] || h['Location '] || h.Location || '').trim().toLowerCase();
+            const hFacing = String(h.Facing || h['Traffic View'] || h.facing || '').trim().toLowerCase();
+            if (hId && delSet.has(hId)) return false;
+            if (hSL && delSet.has(`sl_${hSL}`)) return false;
+            if (hCity && hName && hFacing && delSet.has(`${hCity}_${hName}_${hFacing}`)) return false;
+            if (hName && hFacing && delSet.has(`${hName}_${hFacing}`)) return false;
+            if (hName && hName !== 'hoarding site' && delSet.has(hName)) return false;
+            return true;
+          });
+          try {
+            localStorage.setItem('hoardings_cache', JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        return;
+      }
+
+      if (
+        action === 'ADD_HOARDING' ||
+        action === 'UPDATE_HOARDING' ||
+        action === 'UPDATE_BOOKING' ||
+        action === 'addHoarding' ||
+        action === 'updateHoarding'
+      ) {
+        const incomingFields = event.fields && typeof event.fields === 'object' ? event.fields : null;
+        if (!incomingFields) return;
+        const targetId = String(
+          event.siteId ||
+            incomingFields.UniqueID ||
+            incomingFields['Unique ID'] ||
+            incomingFields.ID ||
+            incomingFields._SiteID ||
+            ''
+        )
+          .trim()
+          .toLowerCase();
+        const targetKeys = new Set(
+          (Array.isArray(event.keys) ? event.keys : [])
+            .map((k) => String(k || '').trim().toLowerCase())
+            .filter(Boolean)
+        );
+        if (targetId) targetKeys.add(targetId);
+
+        setHoardings((prev) => {
+          let matched = false;
+          const next = prev.map((h) => {
+            if (!h) return h;
+            const hId = String(h.UniqueID || h['Unique ID'] || h.ID || h._SiteID || '').trim().toLowerCase();
+            const hKeys = getSiteBookingKeys(h);
+            const isMatch =
+              (targetId && hId && hId === targetId) ||
+              hKeys.some((hk) => targetKeys.has(String(hk).toLowerCase()));
+            if (isMatch) {
+              matched = true;
+              return normalizeHoarding({ ...h, ...incomingFields });
+            }
+            return h;
+          });
+
+          if (!matched && (action === 'ADD_HOARDING' || action === 'addHoarding')) {
+            next.push(normalizeHoarding(incomingFields));
+          }
+          try {
+            localStorage.setItem('hoardings_cache', JSON.stringify(next));
+          } catch {}
+          return next;
+        });
+        return;
+      }
+
+      if (event.type === 'FIRESTORE_SNAPSHOT' || event.type === 'REALTIME_INIT') {
+        setHoardings((prev) => {
+          if (!Array.isArray(prev) || prev.length === 0) return prev;
+          return prev.map((h) => normalizeHoarding(h));
+        });
+      }
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, []);
 
   // Clear out local capture entries that the sheet has long since taken over,
   // so nothing lingers in the browser pretending to be site data.

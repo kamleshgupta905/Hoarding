@@ -1,13 +1,66 @@
 import express from 'express';
 import fs from 'node:fs';
+import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const REALTIME_STATE_FILE = path.resolve(__dirname, '.realtime-inventory-state.json');
+
+interface RealtimeMutationEntry {
+  siteId: string;
+  keys: string[];
+  fields: Record<string, unknown>;
+  action: string;
+  updatedAt: number;
+}
+
+interface RealtimeServerState {
+  version: number;
+  deleteAllAt: number;
+  deletedKeys: string[];
+  mutations: Record<string, RealtimeMutationEntry>;
+}
+
+function loadRealtimeState(): RealtimeServerState {
+  try {
+    if (fs.existsSync(REALTIME_STATE_FILE)) {
+      const raw = fs.readFileSync(REALTIME_STATE_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          version: Number(parsed.version) || 1,
+          deleteAllAt: Number(parsed.deleteAllAt) || 0,
+          deletedKeys: Array.isArray(parsed.deletedKeys) ? parsed.deletedKeys : [],
+          mutations: parsed.mutations && typeof parsed.mutations === 'object' ? parsed.mutations : {},
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('[Realtime Store] Could not load persisted state:', err);
+  }
+  return {
+    version: 1,
+    deleteAllAt: 0,
+    deletedKeys: [],
+    mutations: {},
+  };
+}
+
+let realtimeState: RealtimeServerState = loadRealtimeState();
+
+function saveRealtimeState() {
+  try {
+    fs.writeFileSync(REALTIME_STATE_FILE, JSON.stringify(realtimeState, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[Realtime Store] Could not persist state:', err);
+  }
+}
 
 const SERVER_GEMINI_MODELS = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
 
@@ -289,6 +342,214 @@ async function startServer() {
     res.end();
   });
 
+  const httpServer = createServer(app);
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws/realtime' });
+
+  const broadcastRealtimeEvent = (eventPayload: Record<string, unknown>, excludeClient?: WebSocket) => {
+    const serialized = JSON.stringify(eventPayload);
+    wss.clients.forEach((client) => {
+      if (client !== excludeClient && client.readyState === WebSocket.OPEN) {
+        try {
+          client.send(serialized);
+        } catch {
+          // ignore broken socket
+        }
+      }
+    });
+  };
+
+  const applyServerRealtimeMutation = (body: Record<string, unknown>) => {
+    const action = String(body.action || body.type || '').trim();
+    const now = Number(body.updatedAt) || Date.now();
+    realtimeState.version += 1;
+
+    if (action === 'DELETE_ALL_HOARDINGS' || action === 'deleteAllHoardings') {
+      realtimeState.deleteAllAt = now;
+      realtimeState.mutations = {};
+      const incomingDeleted = Array.isArray(body.deletedKeys)
+        ? body.deletedKeys.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      realtimeState.deletedKeys = Array.from(new Set([...realtimeState.deletedKeys, ...incomingDeleted]));
+      saveRealtimeState();
+      return {
+        type: 'REALTIME_MUTATION',
+        action: 'DELETE_ALL_HOARDINGS',
+        version: realtimeState.version,
+        deleteAllAt: now,
+        deletedKeys: realtimeState.deletedKeys,
+        updatedAt: now,
+        senderId: body.senderId || '',
+      };
+    }
+
+    if (action === 'DELETE_HOARDING' || action === 'BULK_DELETE_HOARDINGS' || action === 'deleteHoarding' || action === 'deleteCityHoardings') {
+      const incomingDeleted = Array.isArray(body.deletedKeys)
+        ? body.deletedKeys.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      const singleId = String(body.siteId || '').trim().toLowerCase();
+      if (singleId && !incomingDeleted.includes(singleId)) {
+        incomingDeleted.push(singleId);
+      }
+      const deletedSet = new Set([...realtimeState.deletedKeys, ...incomingDeleted]);
+      realtimeState.deletedKeys = Array.from(deletedSet);
+
+      incomingDeleted.forEach((k) => {
+        delete realtimeState.mutations[k];
+      });
+      Object.keys(realtimeState.mutations).forEach((mutKey) => {
+        const entry = realtimeState.mutations[mutKey];
+        if (entry && entry.keys && entry.keys.some((ek) => deletedSet.has(ek))) {
+          delete realtimeState.mutations[mutKey];
+        }
+      });
+
+      saveRealtimeState();
+      return {
+        type: 'REALTIME_MUTATION',
+        action: 'DELETE_HOARDING',
+        version: realtimeState.version,
+        siteId: singleId,
+        deletedKeys: incomingDeleted,
+        city: body.city || '',
+        cities: body.cities || [],
+        updatedAt: now,
+        senderId: body.senderId || '',
+      };
+    }
+
+    if (
+      action === 'ADD_HOARDING' ||
+      action === 'UPDATE_HOARDING' ||
+      action === 'UPDATE_BOOKING' ||
+      action === 'addHoarding' ||
+      action === 'updateHoarding'
+    ) {
+      const rawFields = (body.fields && typeof body.fields === 'object' ? body.fields : {}) as Record<string, unknown>;
+      // Strip any transient base64 or blob URLs from persistent server state to keep payloads fast & compact;
+      // permanent Google Drive links are stored and broadcast immediately when ready.
+      const sanitizedFields: Record<string, unknown> = { ...rawFields };
+      const imageFieldNames = [
+        'ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo',
+        'IMAGE 1', 'Picture', 'Image Link', 'imageLink', 'Image', 'image', 'photo',
+      ];
+      imageFieldNames.forEach((imgKey) => {
+        const val = sanitizedFields[imgKey];
+        if (typeof val === 'string' && (val.startsWith('data:image/') || val.startsWith('blob:'))) {
+          delete sanitizedFields[imgKey];
+        }
+      });
+
+      const siteId = String(
+        body.siteId ||
+        sanitizedFields.UniqueID ||
+        sanitizedFields['Unique ID'] ||
+        sanitizedFields.ID ||
+        sanitizedFields._SiteID ||
+        ''
+      ).trim().toLowerCase();
+
+      const rawKeys = Array.isArray(body.keys)
+        ? body.keys.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      if (siteId && !rawKeys.includes(siteId)) {
+        rawKeys.unshift(siteId);
+      }
+
+      const primaryKey = siteId || rawKeys[0] || `site_${now}`;
+      // Remove any tombstones for this site if it is being added or updated
+      if (rawKeys.length > 0) {
+        const keySet = new Set(rawKeys);
+        realtimeState.deletedKeys = realtimeState.deletedKeys.filter((dk) => !keySet.has(dk));
+      }
+
+      const prevEntry = realtimeState.mutations[primaryKey];
+      const mergedFields: Record<string, unknown> = {
+        ...(prevEntry?.fields || {}),
+        ...sanitizedFields,
+      };
+      // Preserve previously resolved Google Drive ImageURL if current update didn't include a new remote image URL
+      if (!mergedFields.ImageURL && prevEntry?.fields?.ImageURL) {
+        imageFieldNames.forEach((k) => {
+          mergedFields[k] = prevEntry.fields.ImageURL;
+        });
+      }
+
+      const entry: RealtimeMutationEntry = {
+        siteId: primaryKey,
+        keys: Array.from(new Set([primaryKey, ...rawKeys])),
+        fields: mergedFields,
+        action: action === 'addHoarding' || action === 'ADD_HOARDING' ? 'ADD_HOARDING' : 'UPDATE_HOARDING',
+        updatedAt: now,
+      };
+
+      realtimeState.mutations[primaryKey] = entry;
+      saveRealtimeState();
+
+      return {
+        type: 'REALTIME_MUTATION',
+        action: entry.action,
+        version: realtimeState.version,
+        siteId: primaryKey,
+        keys: entry.keys,
+        fields: mergedFields,
+        updatedAt: now,
+        senderId: body.senderId || '',
+      };
+    }
+
+    saveRealtimeState();
+    return {
+      type: 'REALTIME_MUTATION',
+      action: action || 'REFRESH_HOARDINGS',
+      version: realtimeState.version,
+      updatedAt: now,
+      senderId: body.senderId || '',
+    };
+  };
+
+  wss.on('connection', (ws) => {
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'REALTIME_INIT',
+          state: realtimeState,
+        })
+      );
+    } catch {
+      // ignore initial send error
+    }
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(String(raw));
+        if (msg && msg.type === 'REALTIME_MUTATE') {
+          const eventPayload = applyServerRealtimeMutation(msg);
+          broadcastRealtimeEvent(eventPayload, ws);
+        }
+      } catch {
+        // ignore malformed message
+      }
+    });
+  });
+
+  app.get('/api/realtime/state', (_req, res) => {
+    res.json({
+      ok: true,
+      state: realtimeState,
+    });
+  });
+
+  app.post('/api/realtime/mutate', (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const eventPayload = applyServerRealtimeMutation(body);
+    broadcastRealtimeEvent(eventPayload);
+    res.json({
+      ok: true,
+      event: eventPayload,
+      version: realtimeState.version,
+    });
+  });
+
   const distDir = path.resolve(__dirname, 'dist');
   const isProd =
     process.env.NODE_ENV === 'production' ||
@@ -312,7 +573,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }

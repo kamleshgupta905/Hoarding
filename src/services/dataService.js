@@ -1,6 +1,12 @@
 import Papa from 'papaparse';
 import { getAdminSession, postStaffPhoto, submitAdminOperation } from './secureApi';
 import { ensureUprightDataUrl, stampRedBracketsOnCanvas } from '../core/imageOrientation';
+import {
+  publishRealtimeMutation,
+  fetchRealtimeServerState,
+  getCachedRealtimeServerState,
+  reconcileRealtimeDeletedKeys,
+} from './firebaseService';
 
 const fetchWithTimeout = async (url, options = {}, timeoutMs = 35000) => {
   const controller = new AbortController();
@@ -379,12 +385,18 @@ export const normalizeHoarding = (item) => {
     '';
   let canonicalImageUrl = getDirectDriveLink(rawPrimaryImage) || rawPrimaryImage || '';
 
-  // 🛡️ Apply recent local site/image edits so stale GViz CSV caches or version reloads never revert an updated image or field
+  // 🛡️ Apply recent local & real-time database site/image edits so stale GViz CSV caches or version reloads never revert an updated image or field
   const localSiteEdits = typeof window !== 'undefined' ? getLocalSiteEdits() : {};
+  const hasBrowserHost = typeof window !== 'undefined' && window.location && window.location.host;
+  const realtimeServerMutations = hasBrowserHost ? (getCachedRealtimeServerState()?.mutations || {}) : {};
   let localEdit = null;
   for (const k of candidateKeys) {
     if (localSiteEdits[k]) {
       localEdit = localSiteEdits[k];
+      break;
+    }
+    if (realtimeServerMutations[k]?.fields) {
+      localEdit = { ...realtimeServerMutations[k].fields, updatedAt: realtimeServerMutations[k].updatedAt };
       break;
     }
   }
@@ -733,6 +745,20 @@ export const recordLocalSiteEdit = (site, updatedFields = {}) => {
       });
       try { localStorage.setItem('adh_local_site_edits', JSON.stringify(current)); } catch {}
     }
+
+    // Broadcast site/image update in real-time across all connected devices & Firestore
+    const primaryKey = String(site.UniqueID || site['Unique ID'] || site.ID || site._SiteID || uniqueKeys[0] || '').trim().toLowerCase();
+    publishRealtimeMutation({
+      action: 'UPDATE_HOARDING',
+      siteId: primaryKey,
+      keys: uniqueKeys,
+      fields: {
+        ...site,
+        ...updatedFields,
+        ...payload,
+      },
+      updatedAt: payload.updatedAt,
+    }).catch(() => {});
   } catch (err) {
     console.warn('recordLocalSiteEdit notice:', err);
   }
@@ -894,6 +920,19 @@ export const recordSiteBooking = (site, bookingData = {}) => {
       current[k] = payload;
     });
     localStorage.setItem('adh_local_bookings', JSON.stringify(current));
+
+    const primaryKey = String(site.UniqueID || site['Unique ID'] || site.ID || site._SiteID || keys[0] || '').trim().toLowerCase();
+    publishRealtimeMutation({
+      action: 'UPDATE_BOOKING',
+      siteId: primaryKey,
+      keys,
+      fields: {
+        ...site,
+        ...payload,
+        BookingSchedule: site.BookingSchedule || [],
+      },
+      updatedAt: payload.updatedAt,
+    }).catch(() => {});
   } catch (err) {
     console.warn('recordSiteBooking notice:', err);
   }
@@ -916,6 +955,19 @@ export const removeSiteBooking = (site) => {
       current[k] = tombstone;
     });
     localStorage.setItem('adh_local_bookings', JSON.stringify(current));
+
+    const primaryKey = String(site.UniqueID || site['Unique ID'] || site.ID || site._SiteID || keys[0] || '').trim().toLowerCase();
+    publishRealtimeMutation({
+      action: 'UPDATE_BOOKING',
+      siteId: primaryKey,
+      keys,
+      fields: {
+        ...site,
+        ...tombstone,
+        BookingSchedule: [],
+      },
+      updatedAt: tombstone.updatedAt,
+    }).catch(() => {});
   } catch (err) {
     console.warn('removeSiteBooking notice:', err);
   }
@@ -2046,6 +2098,11 @@ export const addDeletedSite = (siteKey) => {
       list.push(clean);
       localStorage.setItem('deleted_sites_cache', JSON.stringify(list));
     }
+    publishRealtimeMutation({
+      action: 'DELETE_HOARDING',
+      siteId: clean,
+      deletedKeys: [clean],
+    }).catch(() => {});
   } catch {}
 };
 
@@ -2055,10 +2112,12 @@ export const addDeletedSites = (siteKeys = []) => {
     const raw = localStorage.getItem('deleted_sites_cache');
     const list = raw ? JSON.parse(raw) : [];
     const set = new Set(list);
+    const cleanedBatch = [];
     let changed = false;
     siteKeys.forEach(k => {
       if (!k) return;
       const clean = String(k).trim().toLowerCase();
+      cleanedBatch.push(clean);
       if (!set.has(clean)) {
         set.add(clean);
         list.push(clean);
@@ -2068,13 +2127,22 @@ export const addDeletedSites = (siteKeys = []) => {
     if (changed) {
       localStorage.setItem('deleted_sites_cache', JSON.stringify(list));
     }
+    if (cleanedBatch.length > 0) {
+      publishRealtimeMutation({
+        action: 'BULK_DELETE_HOARDINGS',
+        deletedKeys: cleanedBatch,
+      }).catch(() => {});
+    }
   } catch {}
 };
 
 export const getDeletedSites = () => {
   try {
     const raw = localStorage.getItem('deleted_sites_cache');
-    return raw ? new Set(JSON.parse(raw)) : new Set();
+    const localList = raw ? JSON.parse(raw) : [];
+    const hasBrowserHost = typeof window !== 'undefined' && window.location && window.location.host;
+    const serverDeleted = hasBrowserHost ? (getCachedRealtimeServerState()?.deletedKeys || []) : [];
+    return new Set([...(Array.isArray(localList) ? localList : []), ...serverDeleted]);
   } catch {
     return new Set();
   }
@@ -2104,6 +2172,7 @@ export const reconcileDeletedSites = (sheetKeys = []) => {
     );
 
     // Keep a tombstone only while the sheet still serves that site.
+    reconcileRealtimeDeletedKeys(live);
     const kept = list.filter(key => live.has(String(key).trim().toLowerCase()));
     const removed = list.length - kept.length;
 
@@ -2160,6 +2229,7 @@ export const pruneLocalAddedSites = (maxAgeMs = 24 * 60 * 60 * 1000) => {
 export const fetchHoardings = async (forceFresh = false) => {
   let parsedData = [];
   let isLoaded = false;
+  await fetchRealtimeServerState();
   const deletedSet = getDeletedSites();
 
   // Tier 0: When forceFresh is requested, query Google Cloud Apps Script directly (0 edge-cache lag)
