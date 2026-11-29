@@ -223,6 +223,9 @@ export const getHoardingImageCandidates = (hoarding = {}) => {
     hoarding.ImageURL,
     hoarding.imageurl,
     hoarding['Image URL'],
+    hoarding['Site Photo'],
+    hoarding['IMAGE 1'],
+    hoarding.Picture,
     hoarding['Image Link'],
     hoarding.imageLink,
     hoarding.Image,
@@ -343,7 +346,7 @@ export const normalizeHoarding = (item) => {
   let bookingEnd = item.BookingEnd || item.bookingEnd || '';
 
   if (localBooking) {
-    const isRecentLocal = (Date.now() - (Number(localBooking.updatedAt) || 0)) < 360000; // 6 minutes (bypasses 5-min GViz cache)
+    const isRecentLocal = (Date.now() - (Number(localBooking.updatedAt) || 0)) < 600000; // 10 minutes (bypasses 5-min GViz cache)
     if (isRecentLocal) {
       if (localBooking.STATUS === 'Available') {
         status = 'Available';
@@ -359,49 +362,132 @@ export const normalizeHoarding = (item) => {
     }
   }
 
+  // Canonicalize master image across all possible sheet column headers
+  const rawPrimaryImage =
+    item.ImageURL ||
+    item.imageurl ||
+    item['Image URL'] ||
+    item['Site Photo'] ||
+    item['IMAGE 1'] ||
+    item.Picture ||
+    item['Image Link'] ||
+    item.imageLink ||
+    item.Image ||
+    item.image ||
+    item.Photo ||
+    item.photo ||
+    '';
+  let canonicalImageUrl = getDirectDriveLink(rawPrimaryImage) || rawPrimaryImage || '';
+
+  // 🛡️ Apply recent local site/image edits so stale GViz CSV caches or version reloads never revert an updated image or field
+  const localSiteEdits = typeof window !== 'undefined' ? getLocalSiteEdits() : {};
+  let localEdit = null;
+  for (const k of candidateKeys) {
+    if (localSiteEdits[k]) {
+      localEdit = localSiteEdits[k];
+      break;
+    }
+  }
+
+  let effectiveSiteLocation = siteLocation;
+  let effectiveCity = city;
+  let effectiveArea = area;
+  let effectiveMedia = media;
+  let effectiveFacing = facing;
+  let effectiveTrafficFrom = trafficFrom;
+  let effectiveTrafficTo = trafficTo;
+  let effectiveWidth = width;
+  let effectiveHeight = height;
+  let effectiveQty = qty;
+  let effectiveAreaSqFt = areaSqFt;
+  let effectiveIlluminationType = illuminationType;
+  let effectivePrice = price;
+  let effectiveLat = lat;
+  let effectiveLng = lng;
+  let effectiveVisualLandmarks = visualLandmarks;
+
+  if (localEdit && (Date.now() - (Number(localEdit.updatedAt) || 0)) < 15 * 60 * 1000) {
+    if (localEdit.ImageURL && typeof localEdit.ImageURL === 'string' && !localEdit.ImageURL.startsWith('blob:')) {
+      canonicalImageUrl = getDirectDriveLink(localEdit.ImageURL) || localEdit.ImageURL;
+    }
+    if (localEdit.Location) effectiveSiteLocation = String(localEdit.Location).trim();
+    if (localEdit.City) effectiveCity = String(localEdit.City).trim();
+    if (localEdit.Locality) effectiveArea = String(localEdit.Locality).trim();
+    if (localEdit.Media) effectiveMedia = String(localEdit.Media).trim();
+    if (localEdit.Facing) effectiveFacing = String(localEdit.Facing).trim();
+    if (localEdit['Traffic From'] !== undefined) effectiveTrafficFrom = String(localEdit['Traffic From']).trim();
+    if (localEdit['Traffic To'] !== undefined) effectiveTrafficTo = String(localEdit['Traffic To']).trim();
+    if (localEdit.Width !== undefined && localEdit.Width !== '') effectiveWidth = localEdit.Width;
+    if (localEdit.Height !== undefined && localEdit.Height !== '') effectiveHeight = localEdit.Height;
+    if (localEdit.Qty !== undefined && localEdit.Qty !== '') effectiveQty = localEdit.Qty;
+    if (localEdit['Total SQ.ft'] !== undefined && localEdit['Total SQ.ft'] !== '') effectiveAreaSqFt = localEdit['Total SQ.ft'];
+    if (localEdit.Type) effectiveIlluminationType = String(localEdit.Type).trim();
+    if (localEdit['Rental Per Month'] !== undefined && localEdit['Rental Per Month'] !== '') {
+      const p = localEdit['Rental Per Month'];
+      effectivePrice = typeof p === 'string' ? parseFloat(p.replace(/[^0-9.]/g, '')) || 0 : (Number(p) || 0);
+    }
+    if (localEdit.Latitude !== undefined && localEdit.Latitude !== '') effectiveLat = localEdit.Latitude;
+    if (localEdit.Longitude !== undefined && localEdit.Longitude !== '') effectiveLng = localEdit.Longitude;
+    if (localEdit.Visual_Landmarks) effectiveVisualLandmarks = String(localEdit.Visual_Landmarks).trim();
+  }
+
   return {
     ...item,
     'SL': sl,
     'S. No.': sl,
-    'City': city,
-    'Media': media,
-    'Type of Site (Unipole/Billboard)': media,
-    'Type of Site (Unipole/ Billboard)': media,
-    'Area': area,
-    'Locality': area,
-    'Location': siteLocation,
-    'Location ': siteLocation,
-    'Locality Site Location': siteLocation,
-    'Facing': facing,
-    'Traffic From': trafficFrom,
-    'Traffic To': trafficTo,
-    'Width': width,
-    'Height': height,
-    'Qty': qty,
-    'Units': qty,
-    'Total SQ.ft': areaSqFt,
-    'Total Sq. Ft': areaSqFt,
-    'Total Sq Ft': areaSqFt,
-    'Type': illuminationType,
-    'Media Format (Front Lit / Back Lit / Non Lit)': illuminationType,
-    'Media Format (Front Lit/ Back Lit/Non Lit)': illuminationType,
-    'Rental Per Month': price,
-    'Avg Monthly Cost (INR)': price,
-    'Avg. monthly Cost': price,
-    'Lat-Long': lat && lng ? `${lat}, ${lng}` : combinedCoord,
-    'Lat Long (Concatenated)': lat && lng ? `${lat}, ${lng}` : combinedCoord,
-    'Latitude': lat ? (typeof lat === 'number' ? lat : (parseFloat(lat) || lat)) : '',
-    'Longitude': lng ? (typeof lng === 'number' ? lng : (parseFloat(lng) || lng)) : '',
-    'Lat.': lat ? (typeof lat === 'number' ? lat : (parseFloat(lat) || lat)) : '',
-    'Long.': lng ? (typeof lng === 'number' ? lng : (parseFloat(lng) || lng)) : '',
+    'City': effectiveCity,
+    'Media': effectiveMedia,
+    'Type of Site (Unipole/Billboard)': effectiveMedia,
+    'Type of Site (Unipole/ Billboard)': effectiveMedia,
+    'Area': effectiveArea,
+    'Locality': effectiveArea,
+    'Location': effectiveSiteLocation,
+    'Location ': effectiveSiteLocation,
+    'Locality Site Location': effectiveSiteLocation,
+    'Facing': effectiveFacing,
+    'Traffic From': effectiveTrafficFrom,
+    'Traffic To': effectiveTrafficTo,
+    'Width': effectiveWidth,
+    'Height': effectiveHeight,
+    'Qty': effectiveQty,
+    'Units': effectiveQty,
+    'Total SQ.ft': effectiveAreaSqFt,
+    'Total Sq. Ft': effectiveAreaSqFt,
+    'Total Sq Ft': effectiveAreaSqFt,
+    'Type': effectiveIlluminationType,
+    'Media Format (Front Lit / Back Lit / Non Lit)': effectiveIlluminationType,
+    'Media Format (Front Lit/ Back Lit/Non Lit)': effectiveIlluminationType,
+    'Rental Per Month': effectivePrice,
+    'Avg Monthly Cost (INR)': effectivePrice,
+    'Avg. monthly Cost': effectivePrice,
+    'Lat-Long': effectiveLat && effectiveLng ? `${effectiveLat}, ${effectiveLng}` : combinedCoord,
+    'Lat Long (Concatenated)': effectiveLat && effectiveLng ? `${effectiveLat}, ${effectiveLng}` : combinedCoord,
+    'Latitude': effectiveLat ? (typeof effectiveLat === 'number' ? effectiveLat : (parseFloat(effectiveLat) || effectiveLat)) : '',
+    'Longitude': effectiveLng ? (typeof effectiveLng === 'number' ? effectiveLng : (parseFloat(effectiveLng) || effectiveLng)) : '',
+    'Lat.': effectiveLat ? (typeof effectiveLat === 'number' ? effectiveLat : (parseFloat(effectiveLat) || effectiveLat)) : '',
+    'Long.': effectiveLng ? (typeof effectiveLng === 'number' ? effectiveLng : (parseFloat(effectiveLng) || effectiveLng)) : '',
+    ...(canonicalImageUrl ? {
+      ImageURL: canonicalImageUrl,
+      imageurl: canonicalImageUrl,
+      'Image URL': canonicalImageUrl,
+      'Site Photo': canonicalImageUrl,
+      'IMAGE 1': canonicalImageUrl,
+      Picture: canonicalImageUrl,
+      'Image Link': canonicalImageUrl,
+      imageLink: canonicalImageUrl,
+      Image: canonicalImageUrl,
+      image: canonicalImageUrl,
+      Photo: canonicalImageUrl,
+      photo: canonicalImageUrl
+    } : {}),
     'History': combinedHistory,
     'ExecutionHistory': (typeof item['ExecutionHistory'] === 'string' && item['ExecutionHistory'].includes('data:image/'))
       ? item['ExecutionHistory'].split(',').filter(p => !p.includes('data:image/')).join(',')
       : (item['ExecutionHistory'] || (combinedHistory.length > 0 ? combinedHistory.map(h => `${typeof h === 'object' ? (h.url || h.preview || '') : h}|${typeof h === 'object' ? (h.timestamp || Date.now()) : Date.now()}${typeof h === 'object' && h.gps ? '|' + String(h.gps).replace(/,/g, ' ') : ''}`).join(',') : '')),
     'Site Category': siteCategory,
-    'Visual_Landmarks': visualLandmarks,
-    'Visual Landmarks': visualLandmarks,
-    'Structure_Notes': visualLandmarks,
+    'Visual_Landmarks': effectiveVisualLandmarks,
+    'Visual Landmarks': effectiveVisualLandmarks,
+    'Structure_Notes': effectiveVisualLandmarks,
     'STATUS': status,
     'BookedBy': bookedBy,
     'BookingStart': bookingStart,
@@ -496,6 +582,187 @@ export const getLocalSchedules = () => {
   }
 };
 
+export const getLocalSiteEdits = () => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem('adh_local_site_edits');
+    if (!raw) return {};
+    const current = JSON.parse(raw);
+    if (!current || typeof current !== 'object') return {};
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    let mutated = false;
+    Object.keys(current).forEach(k => {
+      const entry = current[k];
+      if (!entry || typeof entry !== 'object' || (Number(entry.updatedAt) || 0) < cutoff) {
+        delete current[k];
+        mutated = true;
+      }
+    });
+    if (mutated) {
+      localStorage.setItem('adh_local_site_edits', JSON.stringify(current));
+    }
+    return current;
+  } catch {
+    return {};
+  }
+};
+
+export const recordLocalSiteEdit = (site, updatedFields = {}) => {
+  if (!site || typeof window === 'undefined') return;
+  try {
+    const keys = [
+      ...getSiteBookingKeys(site),
+      ...getSiteBookingKeys({ ...site, ...updatedFields })
+    ];
+    if (keys.length === 0) return;
+
+    const current = getLocalSiteEdits();
+    const rawImg =
+      updatedFields.ImageURL ||
+      updatedFields.imageurl ||
+      updatedFields['Image URL'] ||
+      updatedFields['Site Photo'] ||
+      updatedFields['IMAGE 1'] ||
+      updatedFields.image ||
+      '';
+    const cleanImg = (typeof rawImg === 'string' && !rawImg.startsWith('blob:'))
+      ? (getDirectDriveLink(rawImg) || rawImg)
+      : '';
+
+    const payload = {
+      ...(cleanImg ? {
+        ImageURL: cleanImg,
+        imageurl: cleanImg,
+        'Image URL': cleanImg,
+        'Site Photo': cleanImg,
+        'IMAGE 1': cleanImg,
+        Picture: cleanImg,
+        'Image Link': cleanImg,
+        imageLink: cleanImg,
+        Image: cleanImg,
+        image: cleanImg,
+        Photo: cleanImg,
+        photo: cleanImg
+      } : {}),
+      ...(updatedFields.Location || updatedFields['Location '] || updatedFields['Locality Site Location'] ? {
+        Location: String(updatedFields.Location || updatedFields['Location '] || updatedFields['Locality Site Location']).trim(),
+        'Location ': String(updatedFields.Location || updatedFields['Location '] || updatedFields['Locality Site Location']).trim(),
+        'Locality Site Location': String(updatedFields.Location || updatedFields['Location '] || updatedFields['Locality Site Location']).trim()
+      } : {}),
+      ...(updatedFields.City || updatedFields.city ? {
+        City: String(updatedFields.City || updatedFields.city).trim(),
+        city: String(updatedFields.City || updatedFields.city).trim()
+      } : {}),
+      ...(updatedFields.Locality || updatedFields.Area ? {
+        Locality: String(updatedFields.Locality || updatedFields.Area).trim(),
+        Area: String(updatedFields.Locality || updatedFields.Area).trim()
+      } : {}),
+      ...(updatedFields.Facing || updatedFields['Traffic View'] ? {
+        Facing: String(updatedFields.Facing || updatedFields['Traffic View']).trim(),
+        'Traffic View': String(updatedFields.Facing || updatedFields['Traffic View']).trim()
+      } : {}),
+      ...(updatedFields['Traffic From'] !== undefined ? { 'Traffic From': String(updatedFields['Traffic From']).trim() } : {}),
+      ...(updatedFields['Traffic To'] !== undefined ? { 'Traffic To': String(updatedFields['Traffic To']).trim() } : {}),
+      ...(updatedFields.Width !== undefined && updatedFields.Width !== '' ? { Width: updatedFields.Width } : {}),
+      ...(updatedFields.Height !== undefined && updatedFields.Height !== '' ? { Height: updatedFields.Height } : {}),
+      ...(updatedFields.Qty !== undefined && updatedFields.Qty !== '' ? { Qty: updatedFields.Qty, Units: updatedFields.Qty } : {}),
+      ...(updatedFields['Total SQ.ft'] !== undefined && updatedFields['Total SQ.ft'] !== '' ? { 'Total SQ.ft': updatedFields['Total SQ.ft'] } : {}),
+      ...(updatedFields.Media || updatedFields['Media Format'] || updatedFields['Media Type'] ? {
+        Media: String(updatedFields.Media || updatedFields['Media Format'] || updatedFields['Media Type']).trim()
+      } : {}),
+      ...(updatedFields.Type || updatedFields['Media Format (Front Lit / Back Lit / Non Lit)'] ? {
+        Type: String(updatedFields.Type || updatedFields['Media Format (Front Lit / Back Lit / Non Lit)']).trim()
+      } : {}),
+      ...(updatedFields['Rental Per Month'] !== undefined || updatedFields['Avg Monthly Cost (INR)'] !== undefined || updatedFields.Price !== undefined ? {
+        'Rental Per Month': updatedFields['Rental Per Month'] ?? updatedFields['Avg Monthly Cost (INR)'] ?? updatedFields.Price
+      } : {}),
+      ...(updatedFields.Latitude !== undefined && updatedFields.Latitude !== '' ? { Latitude: updatedFields.Latitude } : {}),
+      ...(updatedFields.Longitude !== undefined && updatedFields.Longitude !== '' ? { Longitude: updatedFields.Longitude } : {}),
+      ...(updatedFields.Visual_Landmarks || updatedFields['Visual Landmarks'] ? {
+        Visual_Landmarks: String(updatedFields.Visual_Landmarks || updatedFields['Visual Landmarks']).trim(),
+        'Visual Landmarks': String(updatedFields.Visual_Landmarks || updatedFields['Visual Landmarks']).trim(),
+        Structure_Notes: String(updatedFields.Visual_Landmarks || updatedFields['Visual Landmarks']).trim()
+      } : {}),
+      updatedAt: Date.now()
+    };
+
+    const uniqueKeys = Array.from(new Set(keys));
+    uniqueKeys.forEach(k => {
+      const prev = current[k] || {};
+      current[k] = {
+        ...prev,
+        ...payload,
+        // Never overwrite an already-saved clean image URL with an empty one
+        ...(prev.ImageURL && !payload.ImageURL ? {
+          ImageURL: prev.ImageURL,
+          imageurl: prev.ImageURL,
+          'Image URL': prev.ImageURL,
+          'Site Photo': prev.ImageURL,
+          'IMAGE 1': prev.ImageURL,
+          Picture: prev.ImageURL,
+          'Image Link': prev.ImageURL,
+          imageLink: prev.ImageURL,
+          Image: prev.ImageURL,
+          image: prev.ImageURL,
+          Photo: prev.ImageURL,
+          photo: prev.ImageURL
+        } : {}),
+        updatedAt: Date.now()
+      };
+    });
+
+    try {
+      localStorage.setItem('adh_local_site_edits', JSON.stringify(current));
+    } catch (quotaErr) {
+      // If a compressed data:image URL caused quota pressure, keep only HTTP/Drive URLs or non-image fields
+      Object.keys(current).forEach(k => {
+        if (current[k]?.ImageURL && String(current[k].ImageURL).startsWith('data:image/')) {
+          delete current[k].ImageURL;
+          delete current[k].imageurl;
+          delete current[k]['Image URL'];
+          delete current[k]['Site Photo'];
+          delete current[k]['IMAGE 1'];
+          delete current[k].Picture;
+          delete current[k]['Image Link'];
+          delete current[k].imageLink;
+          delete current[k].Image;
+          delete current[k].image;
+          delete current[k].Photo;
+          delete current[k].photo;
+        }
+      });
+      try { localStorage.setItem('adh_local_site_edits', JSON.stringify(current)); } catch {}
+    }
+  } catch (err) {
+    console.warn('recordLocalSiteEdit notice:', err);
+  }
+};
+
+export const pruneLocalSiteEdits = (maxAgeMs = 15 * 60 * 1000) => {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = localStorage.getItem('adh_local_site_edits');
+    if (!raw) return 0;
+    const current = JSON.parse(raw);
+    if (!current || typeof current !== 'object') return 0;
+    const cutoff = Date.now() - maxAgeMs;
+    let removed = 0;
+    Object.keys(current).forEach(k => {
+      if (!current[k] || (Number(current[k].updatedAt) || 0) < cutoff) {
+        delete current[k];
+        removed++;
+      }
+    });
+    if (removed > 0) {
+      if (Object.keys(current).length === 0) localStorage.removeItem('adh_local_site_edits');
+      else localStorage.setItem('adh_local_site_edits', JSON.stringify(current));
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
+};
+
 /**
  * 🧹 Clears all local bookings, multi-slot schedules, local history, and hoardings cache.
  * Must be invoked whenever the user triggers "Delete All" in admin inventory.
@@ -505,6 +772,7 @@ export const clearAllLocalBookingsAndCaches = () => {
   if (!storage) return;
   try {
     storage.removeItem('adh_local_bookings');
+    storage.removeItem('adh_local_site_edits');
     storage.removeItem('adh_booking_schedules');
     storage.removeItem('adh_displaced_booking_slots');
     storage.removeItem('adh_local_history');
@@ -2276,7 +2544,7 @@ export const reviewStaffPhoto = async (uploadId, reviewAction, siteName = '', re
       localStorage.setItem('adh_local_staff_uploads', JSON.stringify(list));
     } catch {}
   }
-  await syncToGoogleSheet({
+  return syncToGoogleSheet({
     action: 'reviewStaffUpload',
     uploadId,
     reviewAction,

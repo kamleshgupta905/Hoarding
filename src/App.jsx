@@ -9,7 +9,7 @@ import Footer from './components/Footer';
 import AdminLogin from './pages/AdminLogin';
 import AppAutoUpdater from './components/AppAutoUpdater';
 import { getAdminSession } from './services/secureApi';
-import { fetchHoardings, getLocalBookings, getLocalSchedules, getSiteBookingKeys, getLocalHistory, resolveSiteLiveStatus, pruneLocalHistory, pruneLocalAddedSites, getDeletedSites } from './services/dataService';
+import { fetchHoardings, getLocalBookings, getLocalSchedules, getSiteBookingKeys, getLocalHistory, resolveSiteLiveStatus, pruneLocalHistory, pruneLocalAddedSites, getDeletedSites, getLocalSiteEdits, pruneLocalSiteEdits } from './services/dataService';
 
 // Helper to auto-recover dynamic imports when a new build is deployed on Vercel
 const lazyWithRetry = (componentImport) =>
@@ -267,15 +267,45 @@ function App() {
       });
     }
 
-    // Overlay active local bookings, multi-slot schedules, and verification history so remote CDN caching cannot clobber fresh local data
+    // Overlay active local bookings, multi-slot schedules, local site/image edits, and verification history so remote CDN caching cannot clobber fresh local data
     try {
       const localBookings = getLocalBookings();
       const localHistory = getLocalHistory();
       const localSchedules = getLocalSchedules();
+      const localSiteEdits = getLocalSiteEdits();
 
       for (let i = 0; i < mergedList.length; i++) {
         const item = mergedList[i];
         const keys = getSiteBookingKeys(item);
+
+        // Overlay recent local site/image edits (15-min window) so GViz 5-min CSV cache or version reload never reverts a newly updated photo or field
+        const EDIT_WINDOW_MS = 15 * 60 * 1000;
+        for (const k of keys) {
+          const le = localSiteEdits[k];
+          if (le && (Date.now() - (Number(le.updatedAt) || 0)) < EDIT_WINDOW_MS) {
+            const { updatedAt: _u, ...editFields } = le;
+            // Do not allow a transient blob: URL in local edits to overwrite a valid remote URL
+            if (editFields.ImageURL && String(editFields.ImageURL).startsWith('blob:')) {
+              delete editFields.ImageURL;
+              delete editFields.imageurl;
+              delete editFields['Image URL'];
+              delete editFields['Site Photo'];
+              delete editFields['IMAGE 1'];
+              delete editFields.Picture;
+              delete editFields['Image Link'];
+              delete editFields.imageLink;
+              delete editFields.Image;
+              delete editFields.image;
+              delete editFields.Photo;
+              delete editFields.photo;
+            }
+            mergedList[i] = {
+              ...mergedList[i],
+              ...editFields
+            };
+            break;
+          }
+        }
         
         // Overlay local verification history only while it is still in flight.
         // These entries exist to bridge the gap between a capture and the sheet
@@ -412,7 +442,9 @@ function App() {
     const isTyping = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.isContentEditable);
     if (isTyping && !force) return;
     try {
-      const data = await fetchHoardings(force);
+      const lastUpdate = Number(localStorage.getItem('last_hoardings_update') || 0);
+      const hasRecentEdits = (Date.now() - lastUpdate) < 10 * 60 * 1000 || Object.keys(getLocalSiteEdits()).length > 0;
+      const data = await fetchHoardings(Boolean(force || hasRecentEdits));
       lastFullRefreshRef.current = Date.now();
       if (Array.isArray(data) && data.length > 0) {
         applyFreshHoardings(data);
@@ -453,6 +485,7 @@ function App() {
   useEffect(() => {
     pruneLocalHistory();
     pruneLocalAddedSites();
+    pruneLocalSiteEdits();
   }, []);
 
   useEffect(() => {
@@ -467,7 +500,9 @@ function App() {
             if (Array.isArray(sanitized) && sanitized.length > 0) { setHoardings(sanitized); setLoading(false); }
           } catch { localStorage.removeItem('hoardings_cache'); }
         }
-        const data = await fetchHoardings();
+        const lastUpdate = Number(localStorage.getItem('last_hoardings_update') || 0);
+        const hasRecentEdits = (Date.now() - lastUpdate) < 10 * 60 * 1000 || Object.keys(getLocalSiteEdits()).length > 0;
+        const data = await fetchHoardings(hasRecentEdits);
         if (Array.isArray(data)) {
           applyFreshHoardings(data);
         }
@@ -489,7 +524,7 @@ function App() {
           if (!h || typeof h !== 'object') return h;
           let changed = false;
           let newH = h;
-          if (typeof h.ImageURL === 'string' && h.ImageURL.startsWith('data:image/')) {
+          if (typeof h.ImageURL === 'string' && (h.ImageURL.startsWith('data:image/') || h.ImageURL.startsWith('blob:'))) {
             newH = { ...newH, ImageURL: '' };
             changed = true;
           }

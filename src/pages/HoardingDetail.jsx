@@ -2,7 +2,7 @@ import React from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, MapPin, Maximize2, Layers, Info, Calendar, Phone, Share2, Heart, ShieldCheck, Edit3, Trash2, X, Upload, Camera, Copy, Check, Download, ExternalLink, Clock, Sparkles, Send, Loader2, Lightbulb } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
-import { getImageUrl, compressImage, syncToGoogleSheet, downloadHoardingImage, recordSiteBooking, removeSiteBooking, saveSiteBookingSlots, getLocalHistory, removeSiteHistory, parseHistoryString, getDirectDriveLink, getDeletedHistoryUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, addDeletedSite, parseBookingDate } from '../services/dataService';
+import { getImageUrl, compressImage, syncToGoogleSheet, downloadHoardingImage, recordSiteBooking, removeSiteBooking, saveSiteBookingSlots, getLocalHistory, recordSiteHistory, removeSiteHistory, parseHistoryString, getDirectDriveLink, getDeletedHistoryUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, addDeletedSite, parseBookingDate, recordLocalSiteEdit } from '../services/dataService';
 import ImageLightbox from '../components/ImageLightbox';
 import DriveImage from '../components/DriveImage';
 import { getAdminSession } from '../services/secureApi';
@@ -243,7 +243,7 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
             if (selectedAssetFile) {
                 fileData = await compressImage(selectedAssetFile);
                 mimeType = 'image/jpeg';
-                updatedImageURL = URL.createObjectURL(selectedAssetFile);
+                updatedImageURL = fileData;
             }
 
             // Prepare History for backend persistence
@@ -258,7 +258,7 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
                 ...formData,
                 "ExecutionHistory": historyString
             };
-            const imageKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo'];
+            const imageKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo', 'IMAGE 1', 'Picture', 'Image Link', 'imageLink', 'Image', 'image', 'photo'];
             delete cleanFields.History;
 
             if (selectedAssetFile) {
@@ -319,35 +319,55 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
             const targetSL = hoarding.SL || hoarding["S. No."] || hoarding["SL NO"] || formData.SL || '';
             const targetId = hoarding.UniqueID || hoarding["Unique ID"] || hoarding.ID || hoarding._SiteID || '';
 
-            await syncToGoogleSheet({
+            const syncPayloadFields = {
+                ...fullUpdatedFields,
+                SL: targetSL,
+                _SiteID: targetId,
+                status: fullUpdatedFields.STATUS,
+                Status: fullUpdatedFields.STATUS,
+                STATUS: fullUpdatedFields.STATUS,
+                BookedBy: fullUpdatedFields.BookedBy || '',
+                BookingStart: fullUpdatedFields.BookingStart || '',
+                BookingEnd: fullUpdatedFields.BookingEnd || '',
+                BookingSchedule: fullUpdatedFields.BookingSchedule || (fullUpdatedFields.STATUS === 'Available' ? '[]' : undefined)
+            };
+            if (selectedAssetFile) {
+                imageKeys.forEach(key => delete syncPayloadFields[key]);
+            }
+
+            const syncRes = await syncToGoogleSheet({
                 action: 'updateHoarding',
                 siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location,
                 siteId: targetId,
                 sl: targetSL,
-                fields: {
-                    ...fullUpdatedFields,
-                    SL: targetSL,
-                    _SiteID: targetId,
-                    status: fullUpdatedFields.STATUS,
-                    Status: fullUpdatedFields.STATUS,
-                    STATUS: fullUpdatedFields.STATUS,
-                    BookedBy: fullUpdatedFields.BookedBy || '',
-                    BookingStart: fullUpdatedFields.BookingStart || '',
-                    BookingEnd: fullUpdatedFields.BookingEnd || '',
-                    BookingSchedule: fullUpdatedFields.BookingSchedule || (fullUpdatedFields.STATUS === 'Available' ? '[]' : undefined)
-                },
+                facing: formData.Facing || hoarding.Facing || '',
+                fields: syncPayloadFields,
                 fileData: fileData,
                 mimeType: mimeType
             });
+
+            const driveUrl = syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
+            const finalImgUrl = driveUrl ? getDirectDriveLink(driveUrl) : updatedImageURL;
+            if (finalImgUrl) {
+                imageKeys.forEach(k => { fullUpdatedFields[k] = finalImgUrl; });
+            }
+
+            recordLocalSiteEdit(hoarding, fullUpdatedFields);
+
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('hoardings:sync-requested'));
             }
             appToast.success("Asset Updated Successfully!");
             setHoardings(prev => {
                 const targetKey = String(hoarding["Location "] || hoarding.Location || hoarding["Locality Site Location"] || '').trim().toLowerCase();
+                const targetFacing = String(hoarding.Facing || hoarding["Traffic View"] || '').trim().toLowerCase();
                 const next = prev.map(h => {
                     const hKey = String(h["Location "] || h.Location || h["Locality Site Location"] || '').trim().toLowerCase();
-                    const isMatch = (h === hoarding) || (targetId && (h._SiteID === targetId || h.UniqueID === targetId)) || (targetSL && h.SL === targetSL) || (targetKey && hKey === targetKey);
+                    const hFacing = String(h.Facing || h["Traffic View"] || '').trim().toLowerCase();
+                    const isMatch = (h === hoarding) ||
+                        (targetId && (h._SiteID === targetId || h.UniqueID === targetId)) ||
+                        (targetSL && String(h.SL || h['S. No.'] || '').trim() === String(targetSL).trim() && (!targetFacing || !hFacing || hFacing === targetFacing)) ||
+                        (targetKey && hKey === targetKey && (!targetFacing || !hFacing || hFacing === targetFacing));
                     return isMatch ? { ...h, ...fullUpdatedFields } : h;
                 });
                 try {
@@ -502,13 +522,13 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
             // ⚡ COMPRESS IMAGE: Faster Upload
             const fileData = await compressImage(file);
             const mimeType = 'image/jpeg';
-            const previewUrl = URL.createObjectURL(file);
 
             // 🏰 Resolve updated History state locally
             let newHistory = [...(hoarding.History || [])];
             if (mode === 'archive_existing' && hoarding.ImageURL) {
                 const archiveItem = { url: hoarding.ImageURL, timestamp: new Date().getTime() };
                 newHistory = [archiveItem, ...newHistory];
+                recordSiteHistory(hoarding, archiveItem);
             }
 
             // Explicitly sync History to Backend
@@ -516,43 +536,56 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
                 const url = typeof item === 'object' ? item.url : item;
                 const time = typeof item === 'object' ? item.timestamp || Date.now() : Date.now();
                 return `${url}|${time}`;
-            }).join(',');
+            }).filter(part => !part.startsWith('data:image/') && !part.startsWith('blob:')).join(',');
 
             // Build clean fields
             const cleanHoardingFields = { 
                 ...hoarding,
-                "ExecutionHistory": historyString
+                ...(historyString ? { "ExecutionHistory": historyString } : {})
             };
-            const imgKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo'];
+            const imgKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo', 'IMAGE 1', 'Picture', 'Image Link', 'imageLink', 'Image', 'image', 'photo'];
             imgKeys.forEach(key => delete cleanHoardingFields[key]);
             delete cleanHoardingFields.History;
 
+            const targetSL = hoarding.SL || hoarding["S. No."] || hoarding["SL NO"] || '';
+            const targetId = hoarding.UniqueID || hoarding["Unique ID"] || hoarding.ID || hoarding._SiteID || '';
+            const targetFacing = String(hoarding.Facing || hoarding["Traffic View"] || '').trim();
+
             // 🔄 REAL-TIME SYNC
-            await syncToGoogleSheet({
+            const syncRes = await syncToGoogleSheet({
                 action: 'updateHoarding',
-                siteName: hoarding["Location "],
+                siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location || '',
+                siteId: targetId,
+                sl: targetSL,
+                facing: targetFacing,
                 fields: cleanHoardingFields,
                 fileData: fileData,
                 mimeType: mimeType,
                 mode: mode
             });
 
+            const driveUrl = syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
+            const finalImgUrl = driveUrl ? getDirectDriveLink(driveUrl) : fileData;
+
+            const imageFieldUpdates = {};
+            imgKeys.forEach(k => { imageFieldUpdates[k] = finalImgUrl; });
+            recordLocalSiteEdit(hoarding, imageFieldUpdates);
+
             appToast.success(mode === 'archive_existing' ? "Existing Photo Archived & New Photo Updated!" : "Photo Updated Successfully!");
             
-            // Local state update (with cache sync via wrappedSetHoardings)
-            const targetSL = hoarding.SL || hoarding["S. No."] || hoarding["SL NO"] || '';
-            const targetId = hoarding.UniqueID || hoarding["Unique ID"] || hoarding.ID || hoarding._SiteID || '';
             const targetLoc = String(hoarding["Location "] || hoarding.Location || hoarding["Locality Site Location"] || '').trim().toLowerCase();
+            const targetFacingLow = targetFacing.toLowerCase();
 
             setHoardings(prev => {
                 const next = prev.map(h => {
                     const hLoc = String(h["Location "] || h.Location || h["Locality Site Location"] || '').trim().toLowerCase();
+                    const hFacing = String(h.Facing || h["Traffic View"] || '').trim().toLowerCase();
                     const isMatch = (h === hoarding) ||
                         (targetId && (h._SiteID === targetId || h.UniqueID === targetId)) ||
-                        (targetSL && String(h.SL || h['S. No.'] || '').trim() === String(targetSL).trim()) ||
-                        (targetLoc && hLoc === targetLoc);
+                        (targetSL && String(h.SL || h['S. No.'] || '').trim() === String(targetSL).trim() && (!targetFacingLow || !hFacing || hFacing === targetFacingLow)) ||
+                        (targetLoc && hLoc === targetLoc && (!targetFacingLow || !hFacing || hFacing === targetFacingLow));
                     if (isMatch) {
-                        return { ...h, ImageURL: previewUrl, History: newHistory };
+                        return { ...h, ...imageFieldUpdates, History: newHistory };
                     }
                     return h;
                 });
@@ -578,27 +611,41 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
         const targetSL = hoarding.SL || hoarding["S. No."] || hoarding["SL NO"] || '';
         const targetId = hoarding.UniqueID || hoarding["Unique ID"] || hoarding.ID || hoarding._SiteID || '';
         const targetLoc = String(hoarding["Location "] || hoarding.Location || hoarding["Locality Site Location"] || '').trim().toLowerCase();
+        const targetFacing = String(hoarding.Facing || hoarding["Traffic View"] || '').trim();
+        const targetFacingLow = targetFacing.toLowerCase();
 
         try {
             for (const file of filesArray) {
-                const fileData = await new Promise((resolve) => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result);
-                    reader.readAsDataURL(file);
+                const fileData = await compressImage(file);
+                const mimeType = 'image/jpeg';
+
+                // 🔄 SYNC TO BACKEND
+                const syncRes = await syncToGoogleSheet({
+                    action: 'updateHoarding',
+                    siteName: hoarding["Location "] || hoarding.Location || hoarding["Locality Site Location"] || '',
+                    siteId: targetId,
+                    sl: targetSL,
+                    facing: targetFacing,
+                    fileData: fileData,
+                    mimeType: mimeType,
+                    mode: 'archive'
                 });
-                const mimeType = file.type;
-                const previewUrl = URL.createObjectURL(file);
+
+                const driveUrl = syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
+                const finalAuditUrl = driveUrl ? getDirectDriveLink(driveUrl) : fileData;
+                const newAudit = { url: finalAuditUrl, preview: finalAuditUrl, timestamp: new Date().getTime() };
+                recordSiteHistory(hoarding, newAudit);
 
                 // Update local state using functional update to handle multiple photos in a loop
                 setHoardings(prev => {
                     const next = prev.map(h => {
                         const hLoc = String(h["Location "] || h.Location || h["Locality Site Location"] || '').trim().toLowerCase();
+                        const hFacing = String(h.Facing || h["Traffic View"] || '').trim().toLowerCase();
                         const isMatch = (h === hoarding) ||
                             (targetId && (h._SiteID === targetId || h.UniqueID === targetId)) ||
-                            (targetSL && String(h.SL || h['S. No.'] || '').trim() === String(targetSL).trim()) ||
-                            (targetLoc && hLoc === targetLoc);
+                            (targetSL && String(h.SL || h['S. No.'] || '').trim() === String(targetSL).trim() && (!targetFacingLow || !hFacing || hFacing === targetFacingLow)) ||
+                            (targetLoc && hLoc === targetLoc && (!targetFacingLow || !hFacing || hFacing === targetFacingLow));
                         if (isMatch) {
-                            const newAudit = { url: previewUrl, timestamp: new Date().getTime() };
                             return { ...h, History: [newAudit, ...(h.History || [])] };
                         }
                         return h;
@@ -607,15 +654,6 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
                         localStorage.setItem('hoardings_cache', JSON.stringify(next));
                     } catch {}
                     return next;
-                });
-
-                // 🔄 SYNC TO BACKEND
-                await syncToGoogleSheet({
-                    action: 'updateHoarding',
-                    siteName: hoarding["Location "] || hoarding.Location || hoarding["Locality Site Location"] || '',
-                    fileData: fileData,
-                    mimeType: mimeType,
-                    mode: 'archive'
                 });
 
                 successCount++;

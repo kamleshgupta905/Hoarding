@@ -1,5 +1,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { reconcileDeletedSites, pruneLocalAddedSites, addDeletedSite, getDeletedSites } from './dataService';
+import {
+  reconcileDeletedSites,
+  pruneLocalAddedSites,
+  addDeletedSite,
+  getDeletedSites,
+  recordLocalSiteEdit,
+  getLocalSiteEdits,
+  pruneLocalSiteEdits,
+  normalizeHoarding,
+  getImageUrl
+} from './dataService';
 
 /**
  * Two caches used to make the browser a second, permanent record of the
@@ -136,5 +146,84 @@ describe('pruneLocalAddedSites', () => {
     localStorage.setItem('local_added_sites_cache', '{{{');
     expect(() => pruneLocalAddedSites()).not.toThrow();
     expect(localStorage.getItem('local_added_sites_cache')).toBeNull();
+  });
+});
+
+describe('recordLocalSiteEdit & image persistence across version updates', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('localStorage', makeStorage());
+  });
+
+  it('preserves a newly updated image even when a subsequent sheet fetch returns the old stale GViz CSV image', () => {
+    const staleSheetRow = {
+      SL: '27',
+      _SiteID: 'site-27-bachha',
+      City: 'Meerut',
+      'Location ': 'Opposite Ganga Plaza',
+      Facing: 'Bachha Park',
+      ImageURL: 'https://lh3.googleusercontent.com/d/OLD_IMAGE_ID_111',
+      'Site Photo': 'https://lh3.googleusercontent.com/d/OLD_IMAGE_ID_111',
+      'IMAGE 1': 'https://lh3.googleusercontent.com/d/OLD_IMAGE_ID_111'
+    };
+
+    const newDriveUrl = 'https://drive.google.com/file/d/NEW_IMAGE_ID_999/view';
+    recordLocalSiteEdit(staleSheetRow, {
+      ImageURL: newDriveUrl,
+      Visual_Landmarks: 'Near Bachha Park crossing red brick building'
+    });
+
+    // Simulate page reload / version update re-normalizing the stale 5-minute cached sheet row
+    const normalizedAfterReload = normalizeHoarding(staleSheetRow);
+
+    expect(normalizedAfterReload.ImageURL).toBe('https://lh3.googleusercontent.com/d/NEW_IMAGE_ID_999');
+    expect(normalizedAfterReload['Site Photo']).toBe('https://lh3.googleusercontent.com/d/NEW_IMAGE_ID_999');
+    expect(normalizedAfterReload['IMAGE 1']).toBe('https://lh3.googleusercontent.com/d/NEW_IMAGE_ID_999');
+    expect(getImageUrl(normalizedAfterReload)).toBe('https://lh3.googleusercontent.com/d/NEW_IMAGE_ID_999');
+    expect(normalizedAfterReload.Visual_Landmarks).toBe('Near Bachha Park crossing red brick building');
+  });
+
+  it('never records a transient blob: URL into persistent local site edits', () => {
+    const site = {
+      SL: '37',
+      _SiteID: 'site-37-wk',
+      City: 'Meerut',
+      'Location ': 'Thappar Nagar Entry',
+      Facing: 'W.K Road',
+      ImageURL: 'https://lh3.googleusercontent.com/d/EXISTING_VALID_ID'
+    };
+
+    recordLocalSiteEdit(site, {
+      ImageURL: 'blob:https://hoarding-hd9a.vercel.app/1234-5678',
+      'Rental Per Month': 45000
+    });
+
+    const normalized = normalizeHoarding(site);
+    expect(normalized.ImageURL).toBe('https://lh3.googleusercontent.com/d/EXISTING_VALID_ID');
+    expect(normalized['Rental Per Month']).toBe(45000);
+  });
+
+  it('expires local site edits after the 15-minute GViz cache window so the sheet remains authoritative long-term', () => {
+    const site = {
+      _SiteID: 'site-183-ccs',
+      City: 'Meerut',
+      'Location ': 'Meerut College Gate',
+      Facing: 'CCS Park'
+    };
+
+    recordLocalSiteEdit(site, {
+      ImageURL: 'https://lh3.googleusercontent.com/d/TEMP_LOCAL_EDIT_ID'
+    });
+    expect(Object.keys(getLocalSiteEdits()).length).toBeGreaterThan(0);
+
+    // Fast-forward local edit timestamp past 15 minutes
+    const raw = JSON.parse(localStorage.getItem('adh_local_site_edits'));
+    Object.keys(raw).forEach(k => {
+      raw[k].updatedAt = Date.now() - 20 * 60 * 1000;
+    });
+    localStorage.setItem('adh_local_site_edits', JSON.stringify(raw));
+
+    expect(pruneLocalSiteEdits()).toBeGreaterThan(0);
+    expect(localStorage.getItem('adh_local_site_edits')).toBeNull();
   });
 });

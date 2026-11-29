@@ -1404,7 +1404,12 @@ function updateSitePhotoFromStaff(siteName, imageUrl, historyOnly, siteStatus, v
       historyCell.setValue(healedPrior ? healedPrior + ',' + historyItem : historyItem);
     }
   }
-  if (!historyOnly) sheet.getRange(rowIndex, idxImg + 1).setValue(imageUrl);
+  if (!historyOnly) {
+    var allImgCols = findAllImageColumns(headers);
+    for (var ic = 0; ic < allImgCols.length; ic++) {
+      sheet.getRange(rowIndex, allImgCols[ic] + 1).setValue(imageUrl);
+    }
+  }
   if (siteStatus && idxStatus !== -1) sheet.getRange(rowIndex, idxStatus + 1).setValue(siteStatus);
   if (visualLandmarks) {
     var idxLandmark = headers.findIndex(function(h) { 
@@ -1426,7 +1431,7 @@ function updateSitePhotoFromStaff(siteName, imageUrl, historyOnly, siteStatus, v
     }
   }
   SpreadsheetApp.flush();
-  return { success: true, previousImageUrl: previousImage || '', rowIndex: rowIndex };
+  return { success: true, imageUrl: imageUrl || '', previousImageUrl: previousImage || '', rowIndex: rowIndex };
 }
 
 function staffUploadPhoto(data) {
@@ -1565,7 +1570,7 @@ function reviewStaffUpload(data) {
         });
         if (directRes.success) {
           bumpChangeVersion_('staff:review-photo', data.uploadId);
-          return res({ success: true });
+          return res({ success: true, imageUrl: fallbackUrl });
         }
       }
     }
@@ -1625,7 +1630,7 @@ function reviewStaffUpload(data) {
   reviewedRow[idxPrevious] = previousImage;
   sheet.getRange(rowIndex, 1, 1, headers.length).setValues([reviewedRow]);
   if (action === 'approve' || action === 'historyOnly') bumpChangeVersion_('staff:review-photo', data.uploadId);
-  return res({ success: true });
+  return res({ success: true, imageUrl: imageUrl || '' });
 }
 
 function getStaffUploads() {
@@ -2320,9 +2325,12 @@ function updateHoardingDetails(data) {
         // Only update master image if mode is NOT 'archive', or if master image is currently empty
         var currentMaster = idxImg !== -1 ? String(sheet.getRange(rowIndex, idxImg + 1).getValue() || '').trim() : '';
         if (idxImg !== -1 && (data.mode !== 'archive' || !currentMaster || currentMaster.indexOf('unsplash.com') !== -1)) {
-          sheet.getRange(rowIndex, idxImg + 1).setValue(fileUrl);
+          var allImgCols = findAllImageColumns(headers);
+          for (var ic2 = 0; ic2 < allImgCols.length; ic2++) {
+            sheet.getRange(rowIndex, allImgCols[ic2] + 1).setValue(fileUrl);
+          }
           SpreadsheetApp.flush(); 
-          logDebug("UPDATE WROTE ImageURL to Row " + rowIndex + " Col " + (idxImg + 1));
+          logDebug("UPDATE WROTE ImageURL to Row " + rowIndex + " Cols " + allImgCols.join(','));
         }
       } else {
         logDebug("UPDATE IMG FAILED - uploadImageToDrive returned null");
@@ -4723,6 +4731,26 @@ function findImageColumn(headers) {
   
   logDebug("findImageColumn: NO image column found! Headers: " + headers.slice(0, 20).join(', '));
   return -1;
+}
+
+function findAllImageColumns(headers) {
+  var cols = [];
+  for (var i = 0; i < headers.length; i++) {
+    var c = cleanFull(headers[i]);
+    if (!c) continue;
+    // Exclude history / daily proof columns from master image columns
+    if (c.indexOf('history') !== -1 || c.indexOf('execution') !== -1 || c.indexOf('daily') !== -1 || c.indexOf('proof') !== -1 || c.indexOf('previous') !== -1) {
+      continue;
+    }
+    if (c === 'imageurl' || c === 'sitephoto' || c === 'picture' || c === 'siteimage' || c === 'image1' || c === 'imagelink' || c === 'photo' || c === 'image') {
+      cols.push(i);
+    }
+  }
+  var primary = findImageColumn(headers);
+  if (primary !== -1 && cols.indexOf(primary) === -1) {
+    cols.unshift(primary);
+  }
+  return cols;
 }
 
 function cleanFull(h) {

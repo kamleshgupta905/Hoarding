@@ -14,7 +14,7 @@ import {
     Edit3, ArrowRightLeft, RotateCcw
 } from 'lucide-react';
 import { analyzeHoardingImage, extractSiteCoordinates, generateVisualLandmarksWithGemini, resolveTwinSiteFacingWithGemini } from '../services/aiService';
-import { fetchHoardings, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot } from '../services/dataService';
+import { fetchHoardings, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
 import { generateMasterMediaPlanPptx } from '../services/presentationService';
 import ImageLightbox from '../components/ImageLightbox';
 import DriveImage from '../components/DriveImage';
@@ -1331,6 +1331,12 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 if (isCurrentMasterRejected && previousPhotoCandidate) {
                     restoredPhotoUrl = previousPhotoCandidate;
                     rollbackRestored = true;
+                    recordLocalSiteEdit(siteObj, {
+                        ImageURL: previousPhotoCandidate,
+                        'Image URL': previousPhotoCandidate,
+                        'IMAGE 1': previousPhotoCandidate,
+                        'Site Photo': previousPhotoCandidate
+                    });
 
                     // Sync restored master photo back to Google Sheet in background
                     syncToGoogleSheet({
@@ -1341,7 +1347,8 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                         fields: {
                             ImageURL: previousPhotoCandidate,
                             'Image URL': previousPhotoCandidate,
-                            'IMAGE 1': previousPhotoCandidate
+                            'IMAGE 1': previousPhotoCandidate,
+                            'Site Photo': previousPhotoCandidate
                         }
                     }, 0).catch(err => console.warn('Rollback master sync notice:', err));
                 }
@@ -1753,7 +1760,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     const handleForceSync = async () => {
         setIsLoading(true);
         try {
-            const freshData = await fetchHoardings();
+            const freshData = await fetchHoardings(true);
             if (freshData && freshData.length > 0) {
                 setHoardings(freshData);
                 try {
@@ -3184,6 +3191,32 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             // 💾 Record to local verification history
             recordSiteHistory(siteTargetForHistory, newHistoryItem);
 
+            // 🛡️ Record local site edit so stale GViz CSV caches or version reloads never revert the newly synced master image or landmarks
+            const allImageAliasFields = (effectiveMode === 'replace_master' || !hasExistingMaster) && finalProofUrl ? {
+                ImageURL: finalProofUrl,
+                imageurl: finalProofUrl,
+                "Image URL": finalProofUrl,
+                "Site Photo": finalProofUrl,
+                "IMAGE 1": finalProofUrl,
+                Picture: finalProofUrl,
+                "Image Link": finalProofUrl,
+                imageLink: finalProofUrl,
+                Image: finalProofUrl,
+                image: finalProofUrl,
+                Photo: finalProofUrl,
+                photo: finalProofUrl
+            } : {};
+
+            recordLocalSiteEdit(siteTargetForHistory, {
+                ...allImageAliasFields,
+                ...(facingResolved ? { Facing: facingResolved } : {}),
+                ...(landmarkDesc ? {
+                    Visual_Landmarks: landmarkDesc,
+                    "Visual Landmarks": landmarkDesc,
+                    Structure_Notes: landmarkDesc
+                } : {})
+            });
+
             // 💾 Update Hoarding state in React (strictly targeting ONLY the single resolved row)
             setHoardings(prev => {
                 const nextList = prev.map((h, hIdx) => {
@@ -3230,10 +3263,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                 ...h,
                                 STATUS: h.STATUS || 'Available',
                                 Facing: facingResolved || h.Facing,
-                                ImageURL: finalProofUrl || h.ImageURL,
-                                "IMAGE 1": finalProofUrl || h["IMAGE 1"],
-                                "Image URL": finalProofUrl || h["Image URL"],
-                                image: finalProofUrl || h.image,
+                                ...allImageAliasFields,
                                 History: updatedHist,
                                 ExecutionHistory: updatedExecutionHistory,
                                 Visual_Landmarks: landmarkDesc || h.Visual_Landmarks || '',
@@ -3259,6 +3289,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                 ...h,
                                 STATUS: h.STATUS || 'Available',
                                 Facing: facingResolved || h.Facing,
+                                ...(!hasValidOldImage && finalProofUrl ? allImageAliasFields : {}),
                                 ImageURL: (hasValidOldImage || !finalProofUrl) ? h.ImageURL : finalProofUrl,
                                 History: newHist,
                                 ExecutionHistory: updatedExecutionHistory,
@@ -4285,7 +4316,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             if (selectedAssetFile) {
                 fileData = await compressImage(selectedAssetFile);
                 mimeType = 'image/jpeg';
-                previewUrl = URL.createObjectURL(selectedAssetFile);
+                previewUrl = fileData;
             }
 
             // Prepare History for backend persistence
@@ -4300,7 +4331,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 "ExecutionHistory": historyString
             };
             
-            const imageKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo'];
+            const imageKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo', 'IMAGE 1', 'Picture', 'Image Link', 'imageLink', 'Image', 'image', 'photo'];
             
             // Remove the property 'History' as it's an object/array (not suitable for simple sheet column)
             // But KEEP 'ExecutionHistory' which is the string version.
@@ -4354,6 +4385,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 UniqueID: autoUniqueId,
                 "Unique ID": autoUniqueId,
                 ID: autoUniqueId,
+                _SiteID: autoUniqueId,
                 "Locality Site Location": siteLocationName,
                 "Location ": siteLocationName,
                 Location: siteLocationName,
@@ -4384,6 +4416,8 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 Structure_Notes: landmarkDesc
             };
 
+            recordLocalSiteEdit(fullCleanFields, fullCleanFields);
+
             // 1. Instantly update UI state & cache
             setHoardings(prev => {
                 const next = [...prev, fullCleanFields];
@@ -4406,12 +4440,36 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             setSelectedAssetFile(null);
 
             // 2. Background sync to Google Sheet
+            const syncPayloadFields = { ...fullCleanFields };
+            if (selectedAssetFile) {
+                imageKeys.forEach(k => delete syncPayloadFields[k]);
+            }
             syncToGoogleSheet({
                 action: 'addHoarding',
-                fields: fullCleanFields,
+                fields: syncPayloadFields,
                 siteName: siteLocationName,
                 fileData: fileData,
                 mimeType: mimeType
+            }).then((syncRes) => {
+                const driveUrl = syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
+                if (driveUrl) {
+                    const directUrl = getDirectDriveLink(driveUrl);
+                    const imgUpdates = {};
+                    imageKeys.forEach(k => { imgUpdates[k] = directUrl; });
+                    recordLocalSiteEdit(fullCleanFields, { ...fullCleanFields, ...imgUpdates });
+                    setHoardings(prev => {
+                        const next = prev.map(h =>
+                            (h.UniqueID === autoUniqueId || h._SiteID === autoUniqueId)
+                                ? { ...h, ...imgUpdates }
+                                : h
+                        );
+                        try {
+                            localStorage.setItem('hoardings_cache', JSON.stringify(next));
+                            localStorage.setItem('last_hoardings_update', Date.now().toString());
+                        } catch {}
+                        return next;
+                    });
+                }
             }).catch(err => console.warn("Add background sync notice:", err));
         } catch (err) {
             showToast("Error adding asset: " + err.message, "error");
@@ -4430,7 +4488,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             if (selectedAssetFile) {
                 fileData = await compressImage(selectedAssetFile);
                 mimeType = 'image/jpeg';
-                updatedImageURL = URL.createObjectURL(selectedAssetFile);
+                updatedImageURL = fileData;
             }
 
             // Prepare History for backend persistence
@@ -4438,14 +4496,14 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             const historyString = historyArray.map(item => {
                 if (typeof item === 'string') return `${item}|${Date.now()}`;
                 return `${item.url || item}|${item.timestamp || Date.now()}`;
-            }).join(',');
+            }).filter(part => !part.startsWith('data:image/') && !part.startsWith('blob:')).join(',');
             
             const cleanFields = { 
                 ...formData,
                 ...(historyString ? { "ExecutionHistory": historyString } : {})
             };
             
-            const imageKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo'];
+            const imageKeys = ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'Photo', 'IMAGE 1', 'Picture', 'Image Link', 'imageLink', 'Image', 'image', 'photo'];
             delete cleanFields.History;
             if (!cleanFields.ExecutionHistory || typeof cleanFields.ExecutionHistory !== 'string') {
                 delete cleanFields.ExecutionHistory;
@@ -4515,7 +4573,20 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 BookedBy: (formData.STATUS === 'Booked' || formData.STATUS === 'Occupied') ? (formData.BookedBy || '') : '',
                 BookingStart: (formData.STATUS === 'Booked' || formData.STATUS === 'Occupied') ? (formData.BookingStart || '') : '',
                 BookingEnd: (formData.STATUS === 'Booked' || formData.STATUS === 'Occupied') ? (formData.BookingEnd || '') : '',
-                ImageURL: updatedImageURL,
+                ...(updatedImageURL ? {
+                    ImageURL: updatedImageURL,
+                    imageurl: updatedImageURL,
+                    "Image URL": updatedImageURL,
+                    "Site Photo": updatedImageURL,
+                    "IMAGE 1": updatedImageURL,
+                    Picture: updatedImageURL,
+                    "Image Link": updatedImageURL,
+                    imageLink: updatedImageURL,
+                    Image: updatedImageURL,
+                    image: updatedImageURL,
+                    Photo: updatedImageURL,
+                    photo: updatedImageURL
+                } : {}),
                 Visual_Landmarks: landmarkDesc,
                 "Visual Landmarks": landmarkDesc,
                 Structure_Notes: landmarkDesc
@@ -4571,19 +4642,21 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             }
             fullUpdatedFields.BookingSchedule = existingSlots;
 
+            recordLocalSiteEdit(targetSite, fullUpdatedFields);
+
+            const isMatchingSite = (h) =>
+                (h === targetSite) ||
+                (targetId && String(h.UniqueID || h["Unique ID"] || h.ID || h._SiteID || '').trim().toLowerCase() === targetId) ||
+                (targetSL && String(h.SL || h["S. No."] || h["SL NO"]).trim() === String(targetSL).trim() && (!targetFacing || !String(h.Facing || h["Traffic View"] || '').trim() || String(h.Facing || h["Traffic View"] || '').trim().toLowerCase() === targetFacing)) ||
+                (
+                    targetKey && targetFacing && String(h["Location "] || h.Location || h["Locality Site Location"] || '').trim().toLowerCase() === targetKey &&
+                    String(h.Facing || h["Traffic View"] || '').trim().toLowerCase() === targetFacing &&
+                    (!targetLat || String(h.Latitude || '').trim() === targetLat) &&
+                    (!targetLng || String(h.Longitude || '').trim() === targetLng)
+                );
+
             setHoardings(prev => {
-                const next = prev.map(h => {
-                    const isTarget = (h === targetSite) ||
-                        (targetId && String(h.UniqueID || h["Unique ID"] || h.ID || h._SiteID || '').trim().toLowerCase() === targetId) ||
-                        (targetSL && String(h.SL || h["S. No."] || h["SL NO"]).trim() === String(targetSL).trim()) ||
-                        (
-                            targetKey && targetFacing && String(h["Location "] || h.Location || h["Locality Site Location"] || '').trim().toLowerCase() === targetKey &&
-                            String(h.Facing || h["Traffic View"] || '').trim().toLowerCase() === targetFacing &&
-                            (!targetLat || String(h.Latitude || '').trim() === targetLat) &&
-                            (!targetLng || String(h.Longitude || '').trim() === targetLng)
-                        );
-                    return isTarget ? { ...h, ...fullUpdatedFields } : h;
-                });
+                const next = prev.map(h => isMatchingSite(h) ? { ...h, ...fullUpdatedFields } : h);
                 try {
                     localStorage.setItem('hoardings_cache', JSON.stringify(next));
                     localStorage.setItem('last_hoardings_update', Date.now().toString());
@@ -4598,26 +4671,47 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             setSelectedAssetFile(null);
 
             // 2. Background sync to Google Sheet
+            const syncPayloadFields = {
+                ...fullUpdatedFields,
+                BookingSchedule: JSON.stringify(existingSlots),
+                SL: targetSL || fullUpdatedFields.SL || '',
+                _SiteID: targetId || fullUpdatedFields._SiteID || '',
+                status: fullUpdatedFields.STATUS,
+                Status: fullUpdatedFields.STATUS,
+                STATUS: fullUpdatedFields.STATUS,
+                BookedBy: fullUpdatedFields.BookedBy || '',
+                BookingStart: fullUpdatedFields.BookingStart || '',
+                BookingEnd: fullUpdatedFields.BookingEnd || ''
+            };
+            if (selectedAssetFile) {
+                imageKeys.forEach(k => delete syncPayloadFields[k]);
+            }
+
             syncToGoogleSheet({
                 action: 'updateHoarding',
                 siteName: targetSite["Locality Site Location"] || targetSite["Location "] || targetSite.Location,
                 siteId: targetSite.UniqueID || targetSite["Unique ID"] || targetSite.ID || targetSite._SiteID || '',
                 sl: targetSL || '',
-                fields: {
-                    ...fullUpdatedFields,
-                    BookingSchedule: JSON.stringify(existingSlots),
-                    SL: targetSL || fullUpdatedFields.SL || '',
-                    _SiteID: targetId || fullUpdatedFields._SiteID || '',
-                    status: fullUpdatedFields.STATUS,
-                    Status: fullUpdatedFields.STATUS,
-                    STATUS: fullUpdatedFields.STATUS,
-                    BookedBy: fullUpdatedFields.BookedBy || '',
-                    BookingStart: fullUpdatedFields.BookingStart || '',
-                    BookingEnd: fullUpdatedFields.BookingEnd || ''
-                },
+                facing: formData.Facing || targetSite.Facing || '',
+                fields: syncPayloadFields,
                 fileData: fileData,
                 mimeType: mimeType
-            }).then(() => {
+            }).then((syncRes) => {
+                const driveUrl = syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
+                if (driveUrl) {
+                    const directUrl = getDirectDriveLink(driveUrl);
+                    const imgUpdates = {};
+                    imageKeys.forEach(k => { imgUpdates[k] = directUrl; });
+                    recordLocalSiteEdit(targetSite, { ...fullUpdatedFields, ...imgUpdates });
+                    setHoardings(prev => {
+                        const next = prev.map(h => isMatchingSite(h) ? { ...h, ...imgUpdates } : h);
+                        try {
+                            localStorage.setItem('hoardings_cache', JSON.stringify(next));
+                            localStorage.setItem('last_hoardings_update', Date.now().toString());
+                        } catch {}
+                        return next;
+                    });
+                }
                 if (typeof window !== 'undefined') {
                     window.dispatchEvent(new CustomEvent('hoardings:sync-requested'));
                 }
@@ -5686,7 +5780,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                         ? { imageUrl: upload.ImageURL }
                         : {};
 
-                await reviewStaffPhoto(upload.UploadId, reviewAction, siteName, {
+                const reviewRes = await reviewStaffPhoto(upload.UploadId, reviewAction, siteName, {
                     ...(upload.CapturedAt ? { capturedAt: upload.CapturedAt } : {}),
                     ...(resolvedSL ? { sl: resolvedSL } : {}),
                     ...(resolvedSiteId ? { siteId: resolvedSiteId } : {}),
@@ -5695,9 +5789,52 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                     ...replacementImage,
                     ...(visualLandmarks ? { visualLandmarks } : {})
                 });
+
+                if (reviewAction === 'approve' || reviewAction === 'historyOnly') {
+                    const returnedDriveUrl = reviewRes?.imageUrl || reviewRes?.fileUrl || reviewRes?.result?.imageUrl || upload.ImageURL || '';
+                    const cleanApprovedUrl = getDirectDriveLink(returnedDriveUrl) || returnedDriveUrl;
+                    const siteTarget = targetSite || {
+                        SL: resolvedSL,
+                        'S. No.': resolvedSL,
+                        _SiteID: resolvedSiteId,
+                        UniqueID: resolvedSiteId,
+                        'Location ': siteName,
+                        Location: siteName,
+                        'Locality Site Location': siteName,
+                        Facing: resolvedFacing
+                    };
+
+                    if (cleanApprovedUrl && !cleanApprovedUrl.startsWith('blob:')) {
+                        const gpsStr = (upload.Latitude && upload.Longitude)
+                            ? `${Number(upload.Latitude).toFixed(6)}, ${Number(upload.Longitude).toFixed(6)}`
+                            : '';
+                        recordSiteHistory(siteTarget, {
+                            url: cleanApprovedUrl,
+                            preview: cleanApprovedUrl,
+                            timestamp: Date.now(),
+                            date: new Date().toISOString(),
+                            gps: gpsStr,
+                            source: reviewAction === 'approve' ? 'Staff Verified Capture (Approved)' : 'Staff Verified Capture (History)',
+                            facing: resolvedFacing
+                        });
+
+                        if (reviewAction === 'approve') {
+                            recordLocalSiteEdit(siteTarget, {
+                                ImageURL: cleanApprovedUrl,
+                                ...(resolvedFacing ? { Facing: resolvedFacing } : {}),
+                                ...(visualLandmarks ? { Visual_Landmarks: visualLandmarks } : {})
+                            });
+                        } else if (visualLandmarks) {
+                            recordLocalSiteEdit(siteTarget, {
+                                Visual_Landmarks: visualLandmarks
+                            });
+                        }
+                    }
+                }
+
                 const [uploads, freshData] = await Promise.all([
                     fetchStaffUploads(),
-                    reviewAction === 'reject' ? Promise.resolve(null) : fetchHoardings()
+                    reviewAction === 'reject' ? Promise.resolve(null) : fetchHoardings(true)
                 ]);
                 setStaffUploads(uploads);
                 if (freshData?.length) setHoardings(freshData);
@@ -8988,21 +9125,39 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                                                 />
                                                             )}
                                                             <span className="img-label">NEW</span>
-                                                            <span style={{
-                                                                position: 'absolute',
-                                                                top: '8px',
-                                                                left: '52px',
-                                                                zIndex: 10,
-                                                                padding: '2px 7px',
-                                                                borderRadius: '4px',
-                                                                fontSize: '10px',
-                                                                fontWeight: '700',
-                                                                background: (img.uploadMode || dailyUploadMode) === 'replace_master' ? 'rgba(79, 70, 229, 0.95)' : 'rgba(16, 185, 129, 0.95)',
-                                                                color: '#ffffff',
-                                                                boxShadow: '0 1px 4px rgba(0,0,0,0.25)'
-                                                            }}>
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    const currentMode = img.uploadMode || dailyUploadMode;
+                                                                    const nextMode = currentMode === 'replace_master' ? 'history_only' : 'replace_master';
+                                                                    const updatedCard = { ...img, uploadMode: nextMode };
+                                                                    setDailyImages(prev => prev.map(item =>
+                                                                        (item.id === cardId || prev.indexOf(item) === idx) ? updatedCard : item
+                                                                    ));
+                                                                    if (img.uploaded || img.matchedLocation || img.sl) {
+                                                                        triggerAutoUpload(cardId, updatedCard);
+                                                                    }
+                                                                }}
+                                                                title="Click to toggle between 'History Only' and 'Replace Main Inventory Photo'"
+                                                                style={{
+                                                                    position: 'absolute',
+                                                                    top: '8px',
+                                                                    left: '52px',
+                                                                    zIndex: 10,
+                                                                    padding: '2px 7px',
+                                                                    borderRadius: '4px',
+                                                                    fontSize: '10px',
+                                                                    fontWeight: '700',
+                                                                    border: 'none',
+                                                                    cursor: 'pointer',
+                                                                    background: (img.uploadMode || dailyUploadMode) === 'replace_master' ? 'rgba(79, 70, 229, 0.95)' : 'rgba(16, 185, 129, 0.95)',
+                                                                    color: '#ffffff',
+                                                                    boxShadow: '0 1px 4px rgba(0,0,0,0.25)'
+                                                                }}
+                                                            >
                                                                 {(img.uploadMode || dailyUploadMode) === 'replace_master' ? '🔄 Replace Main' : '📁 History Only'}
-                                                            </span>
+                                                            </button>
                                                             {img?.aiLoading && <div className="ai-spinner-overlay"><div className="spinner"></div></div>}
                                                             {img?.uploaded && <div className="uploaded-overlay"><CheckCircle size={30} color="#4ade80" /></div>}
                                                             {img?.matchFailed && !img?.uploaded && (
