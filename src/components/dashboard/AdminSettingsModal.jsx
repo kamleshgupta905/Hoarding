@@ -1,3 +1,4 @@
+import { freshStaffDownloadUrl } from '../../services/staffRelease';
 import React from 'react';
 import {
     Settings, X, CheckCircle, RefreshCw, ArrowUpCircle,
@@ -12,7 +13,7 @@ const AdminSettingsModal = ({
     updateCheckStatus,
     handleClearAppCache,
     isClearingCache,
-    staffApkDownloadUrl
+    staffApkDownloadUrl, staffApkVersion = 'Latest'
 }) => {
     if (!isOpen) return null;
 
@@ -132,7 +133,7 @@ const AdminSettingsModal = ({
                             <span>Official Heera Staff Camera (Android APK)</span>
                         </div>
                         <a
-                            href={staffApkDownloadUrl}
+                            href={staffApkDownloadUrl} onClick={event => { event.currentTarget.href = freshStaffDownloadUrl(); }}
                             target="_blank"
                             rel="noopener noreferrer"
                             style={{
@@ -148,7 +149,7 @@ const AdminSettingsModal = ({
                                 gap: '4px'
                             }}
                         >
-                            Download Staff App (v{APP_VERSION}) <Download size={13} />
+                            Download Staff App ({staffApkVersion}) <Download size={13} />
                         </a>
                     </div>
                 </div>

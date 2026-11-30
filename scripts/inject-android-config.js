@@ -4,9 +4,11 @@ import path from 'path';
 try {
   const pkgPath = path.resolve('package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-  const version = pkg.version || '1.8.50';
-  const parts = version.split('.').map(n => parseInt(n, 10) || 0);
-  const versionCode = (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
+  const baseVersion = pkg.version || '1.8.50';
+  const run = Number(process.env.GITHUB_RUN_NUMBER) || 0;
+  const version = run ? `${baseVersion}-staff.${run}` : baseVersion;
+  const parts = baseVersion.split('.').map(n => parseInt(n, 10) || 0);
+  const versionCode = run ? 100000 + run : (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
 
   // 1. Update android/app/build.gradle with exact versionName and versionCode
   const gradlePath = path.resolve('android/app/build.gradle');

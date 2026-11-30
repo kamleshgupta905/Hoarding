@@ -1,10 +1,10 @@
+import { freshStaffDownloadUrl } from '../../services/staffRelease';
 import React from 'react';
 import { motion } from 'motion/react';
 import {
     Smartphone, Check, QrCode, Download, Share2, MapPin, X, ExternalLink
 } from 'lucide-react';
 import DriveImage from '../DriveImage';
-import { APP_VERSION } from '../../version';
 
 export const StaffPinpointMapModal = ({ selectedPinpointUpload, onClose }) => {
     if (!selectedPinpointUpload) return null;
@@ -106,7 +106,7 @@ export const StaffPinpointMapModal = ({ selectedPinpointUpload, onClose }) => {
     );
 };
 
-const AdminDownloadAppTab = ({ staffApkDownloadUrl, apkCopied, setApkCopied }) => {
+const AdminDownloadAppTab = ({ staffApkDownloadUrl, staffApkVersion = 'Latest', apkCopied, setApkCopied }) => {
     return (
         <motion.div
             initial={{ opacity: 0, y: 12 }}
@@ -143,7 +143,7 @@ const AdminDownloadAppTab = ({ staffApkDownloadUrl, apkCopied, setApkCopied }) =
                                 Heera Staff Camera
                             </h2>
                             <p style={{ margin: '2px 0 0 0', color: '#64748b', fontSize: '0.82rem' }}>
-                                Official Android APK v{APP_VERSION} for field audits & GPS photo verification
+                                Official Android APK {staffApkVersion} for field audits & GPS photo verification
                             </p>
                         </div>
                     </div>
@@ -201,15 +201,15 @@ const AdminDownloadAppTab = ({ staffApkDownloadUrl, apkCopied, setApkCopied }) =
                     />
                     <div style={{ fontSize: '0.82rem', color: '#64748b', lineHeight: 1.5 }}>
                         <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.9rem' }}>
-                            <QrCode size={15} color="#10b981" /> Scan with Phone to Download (v{APP_VERSION})
+                            <QrCode size={15} color="#10b981" /> Scan with Phone to Download ({staffApkVersion})
                         </div>
-                        Phone ke camera se QR code scan karke seedha <strong>Heera Staff Camera APK (v{APP_VERSION})</strong> download aur install karein.
+                        Phone ke camera se QR code scan karke seedha <strong>Heera Staff Camera APK ({staffApkVersion})</strong> download aur install karein.
                     </div>
                 </div>
 
                 <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                     <a
-                        href={staffApkDownloadUrl}
+                        href={staffApkDownloadUrl} onClick={event => { event.currentTarget.href = freshStaffDownloadUrl(); }}
                         target="_blank"
                         rel="noopener noreferrer"
                         style={{
@@ -229,7 +229,7 @@ const AdminDownloadAppTab = ({ staffApkDownloadUrl, apkCopied, setApkCopied }) =
                             boxShadow: '0 4px 14px rgba(16, 185, 129, 0.25)'
                         }}
                     >
-                        <Download size={16} /> Download Staff App (APK v{APP_VERSION})
+                        <Download size={16} /> Download Staff App (APK {staffApkVersion})
                     </a>
                     <button
                         type="button"

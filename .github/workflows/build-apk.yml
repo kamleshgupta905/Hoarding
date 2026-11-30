@@ -5,6 +5,10 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: staff-apk-publish
+  cancel-in-progress: false
+
 jobs:
   build-apk:
     name: 📱 Build Android APK
@@ -79,7 +83,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload staff-apk-latest ./heera-staff-camera.apk --clobber || \
-          gh release create staff-apk-latest ./heera-staff-camera.apk \
-            --title "📱 Heera Staff Camera APK (Latest)" \
-            --notes "Latest Android APK for Field Staff Camera. Includes live GPS Geofence (50m), Compass Facing HUD, and direct inventory sync." || true
+          STAFF_VERSION=$(sed -n 's/.*versionName "\([^"]*\)".*/\1/p' android/app/build.gradle | head -1)
+          test -n "$STAFF_VERSION"
+          gh release view staff-apk-latest >/dev/null 2>&1 || gh release create staff-apk-latest --title "Heera Staff Camera" --notes "Latest staff APK"
+          gh release upload staff-apk-latest "./heera-staff-camera.apk#v$STAFF_VERSION" --clobber
+          gh release edit staff-apk-latest --title "Heera Staff Camera v$STAFF_VERSION" --notes "Published staff build $STAFF_VERSION from $GITHUB_SHA"
