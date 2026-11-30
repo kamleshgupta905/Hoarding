@@ -2243,34 +2243,33 @@ export const fetchHoardings = async (forceFresh = false) => {
   let parsedData = [];
   let isLoaded = false;
   await fetchRealtimeServerState();
-  const deletedSet = getDeletedSites();
+  const session = getAdminSession();
+  const pullSheet = async () => {
+    const url = new URL(STAFF_SCRIPT_URL);
+    url.search = new URLSearchParams({ action: 'pullChanges', sessionToken: session, _t: Date.now() });
+    const response = await requestJson(url.toString(), { credentials: 'omit' }, 30000);
+    if (response?.success && Array.isArray(response.headers) && Array.isArray(response.rows)) {
+      parsedData = response.rows.map(row => Object.fromEntries(response.headers.map((h, i) => [h, row[i]])));
+      isLoaded = true;
+    }
+  };
 
   // Tier 0: When forceFresh is requested, query Google Cloud Apps Script directly (0 edge-cache lag)
-  if (forceFresh) {
+  if (forceFresh && session) {
     try {
-      const fetchUrl = `${STAFF_SCRIPT_URL}?action=pullChanges&_t=${Date.now()}`;
-      const response = await requestJson(fetchUrl, { credentials: 'omit' }, 20000);
-      if (response && response.success && response.rows && response.rows.length > 0) {
-        const headers = response.headers;
-        parsedData = response.rows.map(row => {
-          const obj = {};
-          headers.forEach((h, i) => obj[h] = row[i]);
-          return obj;
-        });
-        isLoaded = true;
-      }
+      await pullSheet();
     } catch (errForce) {
       console.warn("Direct Apps Script forceFresh fetch failed, trying GViz fallback:", errForce.message);
     }
   }
 
   // Tier 1: Google Visualization API (Direct CORS-enabled CSV - Super Fast & No Quota)
-  if (!isLoaded || parsedData.length === 0) {
+  if (!isLoaded) {
     try {
       const fetchUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${SHEET_NAME}&_t=${Date.now()}`;
       const rawData = await requestText(fetchUrl, { credentials: 'omit' }, 12000);
       const parsed = Papa.parse(rawData, { header: true, skipEmptyLines: true });
-      if (parsed.data) {
+      if (parsed.meta.fields?.some(h => /location/i.test(h))) {
         parsedData = parsed.data;
         isLoaded = true;
       }
@@ -2279,20 +2278,10 @@ export const fetchHoardings = async (forceFresh = false) => {
     }
   }
 
-  // Tier 2: Secure Apps Script Backend (Bypasses multiple-account CORS bugs)
-  if (!isLoaded) {
+  // Tier 2: authenticated Apps Script fallback
+  if (!isLoaded && session && !forceFresh) {
     try {
-      const fetchUrl = `${STAFF_SCRIPT_URL}?action=pullChanges&_t=${Date.now()}`;
-      const response = await requestJson(fetchUrl, { credentials: 'omit' }, 30000);
-      if (response && response.success && Array.isArray(response.rows)) {
-        const headers = response.headers || [];
-        parsedData = response.rows.map(row => {
-          const obj = {};
-          headers.forEach((h, i) => obj[h] = row[i]);
-          return obj;
-        });
-        isLoaded = true;
-      }
+      await pullSheet();
     } catch (errScript) {
       console.warn("Apps Script live fetch failed, trying direct export:", errScript.message);
     }
@@ -2304,7 +2293,7 @@ export const fetchHoardings = async (forceFresh = false) => {
       const fetchUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&sheet=${SHEET_NAME}&_t=${Date.now()}`;
       const rawData = await requestText(fetchUrl, { credentials: 'omit' }, 12000);
       const parsed = Papa.parse(rawData, { header: true, skipEmptyLines: true });
-      if (parsed.data) {
+      if (parsed.meta.fields?.some(h => /location/i.test(h))) {
         parsedData = parsed.data;
         isLoaded = true;
       }
@@ -2467,6 +2456,24 @@ export const compressImage = async (file, maxWidth = 1440, arg3 = 0.78, arg4 = n
  * Handles all Add/Update/Delete operations with optimized payload delivery.
  * Includes auto-retry and diagnostic logging for mission-critical reliability.
  */
+export async function saveInventoryEdit(payload) {
+  const fields = { ...payload.fields };
+  if (payload.fileData) {
+    for (const key of ['ImageURL', 'imageurl', 'Image URL', 'Site Photo', 'IMAGE 1', 'Picture', 'Image Link', 'imageLink', 'Image', 'image', 'Photo', 'photo']) {
+      delete fields[key];
+    }
+  }
+  const result = await syncToGoogleSheet({ ...payload, fields, requireExistingSite: true, action: 'updateHoarding' }, 0);
+  if (result.status !== 'COMPLETED' || result.success === false) {
+    throw new Error(result.error || 'Google Sheet save could not be confirmed. Refresh before retrying.');
+  }
+  const url = result.result?.imageUrl || result.imageUrl || '';
+  if (payload.fileData && !/^https?:\/\//i.test(url)) {
+    throw new Error('Google Drive did not confirm the photo. Please select the photo and retry.');
+  }
+  return url ? getDirectDriveLink(url) || url : '';
+}
+
 export const syncToGoogleSheet = async (payload, retryCount = 1) => {
     try {
         console.log(`📡 [Real-Time Sync] Action: ${payload.action} | Site: ${payload.siteName || 'New Site'}`);
@@ -2605,7 +2612,9 @@ export const fetchStaffUploads = async () => {
 };
 
 export const uploadStaffPhoto = async (payload) => {
-  await postStaffPhoto(payload);
+  const result = await postStaffPhoto(payload);
+  if (!result?.success) throw new Error(result?.error || 'Photo upload was not confirmed.');
+  return result;
 };
 
 export const reviewStaffPhoto = async (uploadId, reviewAction, siteName = '', replacementImage = {}) => {

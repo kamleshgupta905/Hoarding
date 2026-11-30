@@ -2,7 +2,7 @@ import React from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, MapPin, Maximize2, Layers, Info, Calendar, Phone, Share2, Heart, ShieldCheck, Edit3, Trash2, X, Upload, Camera, Copy, Check, Download, ExternalLink, Clock, Sparkles, Send, Loader2, Lightbulb } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
-import { getImageUrl, compressImage, syncToGoogleSheet, downloadHoardingImage, recordSiteBooking, removeSiteBooking, saveSiteBookingSlots, getLocalHistory, recordSiteHistory, removeSiteHistory, parseHistoryString, getDirectDriveLink, getDeletedHistoryUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, addDeletedSite, parseBookingDate, recordLocalSiteEdit } from '../services/dataService';
+import { getImageUrl, compressImage, saveInventoryEdit, syncToGoogleSheet, downloadHoardingImage, recordSiteBooking, removeSiteBooking, saveSiteBookingSlots, getLocalHistory, recordSiteHistory, removeSiteHistory, parseHistoryString, getDirectDriveLink, getDeletedHistoryUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, addDeletedSite, parseBookingDate, recordLocalSiteEdit } from '../services/dataService';
 import ImageLightbox from '../components/ImageLightbox';
 import DriveImage from '../components/DriveImage';
 import { getAdminSession } from '../services/secureApi';
@@ -305,11 +305,7 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
             };
 
             const isBooked = (fullUpdatedFields.STATUS === 'Booked' || fullUpdatedFields.STATUS === 'Occupied');
-            if (isBooked) {
-                recordSiteBooking(hoarding, fullUpdatedFields);
-            } else if (fullUpdatedFields.STATUS === 'Available') {
-                removeSiteBooking(hoarding);
-                saveSiteBookingSlots(hoarding, []);
+            if (fullUpdatedFields.STATUS === 'Available') {
                 fullUpdatedFields.BookedBy = '';
                 fullUpdatedFields.BookingStart = '';
                 fullUpdatedFields.BookingEnd = '';
@@ -335,49 +331,22 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
                 imageKeys.forEach(key => delete syncPayloadFields[key]);
             }
 
-            let resolvedDriveUrl = '';
-            if (fileData) {
-                try {
-                    const pureRes = await syncToGoogleSheet({
-                        action: 'pureUpload',
-                        fileData: fileData,
-                        mimeType: mimeType || 'image/jpeg',
-                        siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location || '',
-                        city: fullUpdatedFields.City || hoarding.City || 'Meerut',
-                        locality: fullUpdatedFields.Locality || hoarding.Locality || ''
-                    });
-                    resolvedDriveUrl = pureRes?.url || pureRes?.imageUrl || pureRes?.result?.url || '';
-                } catch {}
-            }
-
-            if (resolvedDriveUrl) {
-                const direct = getDirectDriveLink(resolvedDriveUrl) || resolvedDriveUrl;
-                imageKeys.forEach(k => {
-                    fullUpdatedFields[k] = direct;
-                    syncPayloadFields[k] = direct;
-                });
-            }
-
-            // Broadcast immediately with real Drive URL if pureUpload succeeded
-            recordLocalSiteEdit(hoarding, fullUpdatedFields);
-
-            const syncRes = await syncToGoogleSheet({
-                action: 'updateHoarding',
-                siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location,
-                siteId: targetId,
-                sl: targetSL,
-                facing: formData.Facing || hoarding.Facing || '',
-                fields: syncPayloadFields,
-                fileData: resolvedDriveUrl ? null : fileData,
-                mimeType: mimeType
+            const savedImage = await saveInventoryEdit({
+                siteName: hoarding['Locality Site Location'] || hoarding['Location '] || hoarding.Location,
+                siteId: targetId, sl: targetSL, facing: hoarding.Facing || '',
+                fields: syncPayloadFields, fileData, mimeType
             });
-
-            const driveUrl = resolvedDriveUrl || syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
-            const finalImgUrl = driveUrl ? getDirectDriveLink(driveUrl) : updatedImageURL;
+            const finalImgUrl = savedImage || updatedImageURL;
             if (finalImgUrl) {
                 imageKeys.forEach(k => { fullUpdatedFields[k] = finalImgUrl; });
             }
 
+            if (isBooked) {
+                recordSiteBooking(hoarding, fullUpdatedFields);
+            } else if (fullUpdatedFields.STATUS === 'Available') {
+                removeSiteBooking(hoarding);
+                saveSiteBookingSlots(hoarding, []);
+            }
             recordLocalSiteEdit(hoarding, fullUpdatedFields);
 
             if (typeof window !== 'undefined') {
@@ -554,7 +523,7 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
             if (mode === 'archive_existing' && hoarding.ImageURL) {
                 const archiveItem = { url: hoarding.ImageURL, timestamp: new Date().getTime() };
                 newHistory = [archiveItem, ...newHistory];
-                recordSiteHistory(hoarding, archiveItem);
+
             }
 
             // Explicitly sync History to Backend
@@ -577,39 +546,14 @@ const HoardingDetail = ({ hoardings, setHoardings }) => {
             const targetId = hoarding.UniqueID || hoarding["Unique ID"] || hoarding.ID || hoarding._SiteID || '';
             const targetFacing = String(hoarding.Facing || hoarding["Traffic View"] || '').trim();
 
-            let resolvedDriveUrl = '';
-            try {
-                const pureRes = await syncToGoogleSheet({
-                    action: 'pureUpload',
-                    fileData: fileData,
-                    mimeType: mimeType,
-                    siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location || '',
-                    city: hoarding.City || 'Meerut',
-                    locality: hoarding.Locality || ''
-                });
-                resolvedDriveUrl = pureRes?.url || pureRes?.imageUrl || pureRes?.result?.url || '';
-            } catch {}
-
-            if (resolvedDriveUrl && mode !== 'archive') {
-                const direct = getDirectDriveLink(resolvedDriveUrl) || resolvedDriveUrl;
-                imgKeys.forEach(k => { cleanHoardingFields[k] = direct; });
-            }
-
-            // 🔄 REAL-TIME SYNC
-            const syncRes = await syncToGoogleSheet({
-                action: 'updateHoarding',
-                siteName: hoarding["Locality Site Location"] || hoarding["Location "] || hoarding.Location || '',
-                siteId: targetId,
-                sl: targetSL,
-                facing: targetFacing,
-                fields: cleanHoardingFields,
-                fileData: (resolvedDriveUrl && mode !== 'archive') ? null : fileData,
-                mimeType: mimeType,
-                mode: mode
+            // The Sheet handler archives the previous master before writing the new Drive URL.
+            delete cleanHoardingFields.ExecutionHistory;
+            const finalImgUrl = await saveInventoryEdit({
+                siteName: hoarding['Locality Site Location'] || hoarding['Location '] || hoarding.Location,
+                siteId: targetId, sl: targetSL, facing: targetFacing,
+                fields: cleanHoardingFields, fileData, mimeType, mode
             });
-
-            const driveUrl = resolvedDriveUrl || syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
-            const finalImgUrl = driveUrl ? getDirectDriveLink(driveUrl) : fileData;
+            if (mode === 'archive_existing' && hoarding.ImageURL) recordSiteHistory(hoarding, newHistory[0]);
 
             const imageFieldUpdates = {};
             imgKeys.forEach(k => { imageFieldUpdates[k] = finalImgUrl; });
