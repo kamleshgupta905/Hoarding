@@ -8,8 +8,8 @@ import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import AdminLogin from './pages/AdminLogin';
 import AppAutoUpdater from './components/AppAutoUpdater';
-import { getAdminSession } from './services/secureApi';
-import { fetchHoardings, normalizeHoarding, getLocalBookings, getLocalSchedules, getSiteBookingKeys, getLocalHistory, resolveSiteLiveStatus, pruneLocalHistory, pruneLocalAddedSites, getDeletedSites, getLocalSiteEdits, pruneLocalSiteEdits } from './services/dataService';
+import { getAdminSession, getChangeVersion } from './services/secureApi';
+import { fetchHoardings, normalizeHoarding, isPendingSiteEdit, getLocalBookings, getLocalSchedules, getSiteBookingKeys, getLocalHistory, resolveSiteLiveStatus, pruneLocalHistory, pruneLocalAddedSites, getDeletedSites, getLocalSiteEdits, pruneLocalSiteEdits } from './services/dataService';
 import { initRealtimeSyncSubscription, getCachedRealtimeServerState } from './services/firebaseService';
 
 // Helper to auto-recover dynamic imports when a new build is deployed on Vercel
@@ -187,6 +187,7 @@ function App() {
   const [loading, setLoading] = useState(true);
   const changeVersionRef = useRef(null);
   const lastFullRefreshRef = useRef(0);
+  const refreshInFlightRef = useRef(false);
 
   const applyFreshHoardings = useCallback((data) => {
     // 🛡️ If a "Delete All" is in progress, enforce 0 sites and clear cache
@@ -303,10 +304,9 @@ function App() {
         const keys = getSiteBookingKeys(item);
 
         // Overlay recent local or real-time database site/image edits (15-min window) so GViz 5-min CSV cache or version reload never reverts a newly updated photo or field
-        const EDIT_WINDOW_MS = 15 * 60 * 1000;
         for (const k of keys) {
           const le = localSiteEdits[k] || (rtMutations[k]?.fields ? { ...rtMutations[k].fields, updatedAt: rtMutations[k].updatedAt } : null);
-          if (le && (Date.now() - (Number(le.updatedAt) || 0)) < EDIT_WINDOW_MS) {
+          if (le && isPendingSiteEdit(item, le)) {
             const { updatedAt: _u, ...editFields } = le;
             // Only a durable photo URL can override the image read from the Sheet.
             if (!editFields.ImageURL || /^(blob:|data:)/i.test(editFields.ImageURL)) {
@@ -459,13 +459,24 @@ function App() {
       localStorage.setItem('hoardings_cache', JSON.stringify(mergedList));
     } catch {}
 
-    setHoardings(mergedList);
+    setHoardings(previous => JSON.stringify(previous) === JSON.stringify(mergedList) ? previous : mergedList);
   }, []);
 
   const refreshHoardings = useCallback(async (force = false) => {
     const isTyping = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.isContentEditable);
-    if (isTyping && !force) return;
+    if ((isTyping || document.visibilityState === 'hidden') && !force) return;
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     try {
+      if (!force && getAdminSession()) {
+        const version = await getChangeVersion().catch(() => null);
+        if (version?.success) {
+          const unchanged = changeVersionRef.current === version.version;
+          changeVersionRef.current = version.version;
+          // Refresh periodically even if a manual Sheet edit did not run onEdit.
+          if (unchanged && Date.now() - lastFullRefreshRef.current < 60000) return;
+        }
+      }
       const lastUpdate = Number(localStorage.getItem('last_hoardings_update') || 0);
       const hasRecentEdits = (Date.now() - lastUpdate) < 10 * 60 * 1000 || Object.keys(getLocalSiteEdits()).length > 0;
       const data = await fetchHoardings(Boolean(force || hasRecentEdits));
@@ -474,6 +485,7 @@ function App() {
         applyFreshHoardings(data);
       }
     } catch (error) { console.warn('Auto-refresh:', error); }
+    finally { refreshInFlightRef.current = false; }
   }, [applyFreshHoardings]);
 
   useEffect(() => {

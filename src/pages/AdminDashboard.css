@@ -5679,3 +5679,14 @@
     from { transform: rotate(0deg); }
     to { transform: rotate(360deg); }
 }
+
+/* Keep transitions on compositor properties; respect reduced motion. */
+.inventory-pagination { display:flex; align-items:center; justify-content:center; gap:16px; padding:18px; flex-wrap:wrap; color:#475569; font-size:14px; }
+.inventory-pagination button { padding:8px 16px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; cursor:pointer; transition:background-color 160ms ease, transform 160ms ease; }
+.inventory-pagination button:hover:not(:disabled) { background:#ecfdf5; transform:translateY(-1px); }
+.inventory-pagination button:disabled { opacity:.45; cursor:default; }
+.inventory-thumbnail { transition:opacity 160ms ease, transform 160ms ease; }
+.inventory-thumbnail:hover { transform:scale(1.04); }
+@media (prefers-reduced-motion: reduce) {
+  .admin-dashboard *, .inventory-view-container, .inventory-view-container * { animation-duration:0.01ms !important; transition-duration:0.01ms !important; }
+}

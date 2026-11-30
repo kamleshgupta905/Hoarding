@@ -158,7 +158,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
         const urlTab = searchParams.get('tab');
         if (urlTab) return urlTab;
         const saved = localStorage.getItem('adhoardings_active_tab');
-        if (!saved || saved === 'inventory' || saved === 'proposal-builder') {
+        if (!saved) {
             try { localStorage.setItem('adhoardings_active_tab', 'dashboard'); } catch {}
             return 'dashboard';
         }
@@ -167,10 +167,12 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     const setActiveTab = useCallback((tab) => {
         setActiveTabState(tab);
         try { localStorage.setItem('adhoardings_active_tab', tab); } catch {}
-        if (searchParams.get('tab') && searchParams.get('tab') !== tab) {
-            setSearchParams({}, { replace: true });
-        }
-    }, [searchParams, setSearchParams]);
+        setSearchParams(previous => {
+            const next = new URLSearchParams(previous);
+            next.set('tab', tab);
+            return next;
+        }, { replace: true });
+    }, [setSearchParams]);
 
     useEffect(() => {
         const urlTab = searchParams.get('tab');
@@ -190,7 +192,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     }, [setActiveTab]);
     const [quickBookingTarget, setQuickBookingTarget] = useState(null); // { site, clientName, startDate, endDate }
     const [searchTerm, setSearchTerm] = useState('');
-    const { geoRadius } = useInventoryStore();
+    const geoRadius = useInventoryStore(state => state.geoRadius);
 
     // 🚨 Live Expiring Renewal Alerts Count (<= 15 Days or Overdue)
     const expiringAlertsCount = useMemo(() => {
@@ -1525,12 +1527,17 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
     useEffect(() => {
         let active = true;
+        let inFlight = false;
         const refreshStaffUploads = async () => {
-            const uploads = await fetchStaffUploads();
-            if (active) setStaffUploads(uploads);
+            if (inFlight || document.visibilityState === 'hidden') return;
+            inFlight = true;
+            try {
+                const uploads = await fetchStaffUploads();
+                if (active) setStaffUploads(previous => JSON.stringify(previous) === JSON.stringify(uploads) ? previous : uploads);
+            } finally { inFlight = false; }
         };
         refreshStaffUploads();
-        const intervalId = setInterval(refreshStaffUploads, 8000);
+        const intervalId = setInterval(refreshStaffUploads, 30000);
 
         const handleStaffPhotoUploaded = (e) => {
             if (e && e.detail) {
