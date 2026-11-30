@@ -1,10 +1,11 @@
 import React from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
     Plus, Download, Filter, Star, FileSpreadsheet, Presentation,
     Loader2, ChevronDown, Search, Calendar, Trash2, ExternalLink,
     Settings, CheckCircle, MapPin
 } from 'lucide-react';
+import DriveImage from '../DriveImage';
 import MultiSelectFilter from './MultiSelectFilter';
 import GeoRadiusSelector from './GeoRadiusSelector';
 import {
@@ -85,11 +86,19 @@ const AdminInventoryTab = ({
     handleDownloadProposal,
     handleDownloadProposalPpt
 }) => {
+    const reducedMotion = useReducedMotion();
+    const [page, setPage] = React.useState(1);
+    const pageSize = 40;
+    const pageCount = Math.max(1, Math.ceil(filteredInventory.length / pageSize));
+    const currentPage = Math.min(page, pageCount);
+    React.useEffect(() => { setPage(1); }, [searchTerm, inventoryCityFilter, inventoryStatusFilter, inventoryLocalityFilter, inventoryMediaFilter, inventorySizeFilter, inventoryCategoryFilter, inventoryPriceFilter, showOnlyStarred, filterStartDate, filterEndDate]);
+    const visibleInventory = filteredInventory.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
     return (
         <motion.div
-            initial={{ opacity: 0, y: 12 }}
+            initial={reducedMotion ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
+            exit={reducedMotion ? undefined : { opacity: 0, y: -8 }}
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             className="inventory-view-container"
         >
@@ -736,7 +745,7 @@ const AdminInventoryTab = ({
                                     </td>
                                 </tr>
                             ) : (
-                                filteredInventory.map((h, i) => {
+                                visibleInventory.map((h, i) => {
                                     const sKey = getProposalKey(h) || i;
                                     return (
                                         <tr key={sKey}>
@@ -767,53 +776,14 @@ const AdminInventoryTab = ({
                                                 </button>
                                             </td>
                                             <td className="image-col">
-                                                <img
+                                                <DriveImage
+                                                    key={getImageUrl(h)}
                                                     className="inventory-thumbnail"
                                                     src={getImageUrl(h)}
                                                     alt={h["Location "]}
-                                                    loading="lazy"
+                                                    decoding="async"
                                                     onClick={() => setPreviewHoarding(h)}
                                                     title="Open full screen preview"
-                                                    onError={(e) => {
-                                                        const el = e.target;
-                                                        const currentSrc = el.src || '';
-
-                                                        // 1. Try Drive thumbnail endpoint if file ID is present
-                                                        if (!el.dataset.triedDriveThumb) {
-                                                            el.dataset.triedDriveThumb = 'true';
-                                                            const fileIdMatch = currentSrc.match(/lh3\.googleusercontent\.com\/d\/([^/?#\s]+)/) ||
-                                                                currentSrc.match(/\/file\/d\/([^/?#\s]+)/) ||
-                                                                currentSrc.match(/[?&]id=([^&#/\s]+)/);
-                                                            if (fileIdMatch && fileIdMatch[1]) {
-                                                                el.src = `https://drive.google.com/thumbnail?id=${fileIdMatch[1]}&sz=w400`;
-                                                                return;
-                                                            }
-                                                        }
-
-                                                        // 2. Try site history photo if available
-                                                        if (!el.dataset.triedHistory && Array.isArray(h.History) && h.History.length > 0) {
-                                                            el.dataset.triedHistory = 'true';
-                                                            const histUrl = typeof h.History[0] === 'object' ? (h.History[0].url || h.History[0].preview) : h.History[0];
-                                                            if (histUrl && histUrl !== currentSrc) {
-                                                                el.src = histUrl;
-                                                                return;
-                                                            }
-                                                        }
-
-                                                        // 3. Retry once after 1.5s for transient Drive propagation
-                                                        if (!el.dataset.retriedOnce) {
-                                                            el.dataset.retriedOnce = 'true';
-                                                            setTimeout(() => {
-                                                                if (el && el.parentElement) {
-                                                                    el.src = `${currentSrc.split('?')[0]}?retry=${Date.now()}`;
-                                                                }
-                                                            }, 1500);
-                                                            return;
-                                                        }
-
-                                                        // 4. Final placeholder
-                                                        el.src = 'https://placehold.co/120x84?text=No+Image';
-                                                    }}
                                                 />
                                             </td>
                                             <td>
@@ -987,6 +957,12 @@ const AdminInventoryTab = ({
                         </tbody>
                     </table>
                 </div>
+
+                <nav className="inventory-pagination" aria-label="Inventory pages">
+                    <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Previous</button>
+                    <span>{filteredInventory.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredInventory.length)} of {filteredInventory.length} sites · Page {currentPage}/{pageCount}</span>
+                    <button type="button" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>Next</button>
+                </nav>
 
                 {selectedProposalSites.length > 0 && (
                     <div className="proposal-panel">

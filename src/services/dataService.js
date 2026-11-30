@@ -269,7 +269,13 @@ export const getHoardingThumbnailUrl = (hoarding = {}) => {
   return candidates[0] || getImageUrl(hoarding);
 };
 
-export const normalizeHoarding = (item) => {
+export const isPendingSiteEdit = (item, edit) => {
+  const editedAt = Number(edit?.updatedAt) || 0;
+  const sheetUpdatedAt = Date.parse(item?._UpdatedAt || '') || 0;
+  return editedAt > sheetUpdatedAt && Date.now() - editedAt < 15 * 60 * 1000;
+};
+
+export const normalizeHoarding = (item, snapshot) => {
   if (!item || typeof item !== 'object') return item;
   const sl = item['SL'] || item['S. No.'] || item['S.No'] || item['S.No.'] || item['sl'] || '';
   const city = (item['City'] || item['city'] || 'Meerut').trim();
@@ -312,7 +318,7 @@ export const normalizeHoarding = (item) => {
     _SiteID: item._SiteID || item.UniqueID || item['Unique ID'] || item.ID
   });
 
-  const localHistoryMap = typeof window !== 'undefined' ? getLocalHistory() : {};
+  const localHistoryMap = snapshot?.history ?? (typeof window !== 'undefined' ? getLocalHistory() : {});
   let localHistItems = [];
   for (const k of candidateKeys) {
     if (Array.isArray(localHistoryMap[k]) && localHistoryMap[k].length > 0) {
@@ -321,7 +327,7 @@ export const normalizeHoarding = (item) => {
     }
   }
 
-  const deletedUrls = getDeletedHistoryUrls();
+  const deletedUrls = snapshot?.deletedUrls ?? getDeletedHistoryUrls();
   const combinedHistory = [...localHistItems].filter(h => {
     const u = typeof h === 'object' ? (h.url || h.preview || '') : h;
     return !isHistoryUrlDeleted(u, deletedUrls);
@@ -337,7 +343,7 @@ export const normalizeHoarding = (item) => {
     }
   });
 
-  const localBookings = typeof window !== 'undefined' ? getLocalBookings() : {};
+  const localBookings = snapshot?.bookings ?? (typeof window !== 'undefined' ? getLocalBookings() : {});
   const bookingCutoff = Date.now() - 10 * 60 * 1000;
   let localBooking = null;
   for (const k of candidateKeys) {
@@ -383,7 +389,7 @@ export const normalizeHoarding = (item) => {
   let canonicalImageUrl = getDirectDriveLink(rawPrimaryImage) || rawPrimaryImage || '';
 
   // 🛡️ Apply recent local & real-time database site/image edits so stale GViz CSV caches or version reloads never revert an updated image or field
-  const localSiteEdits = typeof window !== 'undefined' ? getLocalSiteEdits() : {};
+  const localSiteEdits = snapshot?.edits ?? (typeof window !== 'undefined' ? getLocalSiteEdits() : {});
   const isVitest =
     typeof import.meta !== 'undefined' && Boolean(import.meta.env && import.meta.env.VITEST);
   const realtimeServerMutations =
@@ -417,7 +423,7 @@ export const normalizeHoarding = (item) => {
   let effectiveLng = lng;
   let effectiveVisualLandmarks = visualLandmarks;
 
-  if (localEdit && (Date.now() - (Number(localEdit.updatedAt) || 0)) < 15 * 60 * 1000) {
+  if (localEdit && isPendingSiteEdit(item, localEdit)) {
     if (localEdit.ImageURL && typeof localEdit.ImageURL === 'string' && !localEdit.ImageURL.startsWith('blob:')) {
       canonicalImageUrl = getDirectDriveLink(localEdit.ImageURL) || localEdit.ImageURL;
     }
@@ -2239,7 +2245,17 @@ export const pruneLocalAddedSites = (maxAgeMs = 24 * 60 * 60 * 1000) => {
   }
 };
 
-export const fetchHoardings = async (forceFresh = false) => {
+const inventoryRequests = new Map();
+export const fetchHoardings = (forceFresh = false) => {
+  const key = getAdminSession() || 'public';
+  if (!inventoryRequests.has(key)) {
+    const request = loadHoardings(forceFresh).finally(() => inventoryRequests.delete(key));
+    inventoryRequests.set(key, request);
+  }
+  return inventoryRequests.get(key);
+};
+
+const loadHoardings = async (forceFresh = false) => {
   let parsedData = [];
   let isLoaded = false;
   await fetchRealtimeServerState();
@@ -2254,8 +2270,8 @@ export const fetchHoardings = async (forceFresh = false) => {
     }
   };
 
-  // Tier 0: When forceFresh is requested, query Google Cloud Apps Script directly (0 edge-cache lag)
-  if (forceFresh && session) {
+  // Admins always read the authoritative Sheet, including on another device.
+  if (session) {
     try {
       await pullSheet();
     } catch (errForce) {
@@ -2335,6 +2351,7 @@ export const fetchHoardings = async (forceFresh = false) => {
       reconcileDeletedSites(rawSheetKeys);
       const activeDeletedSet = getDeletedSites();
 
+      const snapshot = { history: getLocalHistory(), deletedUrls: getDeletedHistoryUrls(), bookings: getLocalBookings(), edits: getLocalSiteEdits() };
       const normalized = parsedData
         .filter(item => {
           if (!item || item._DeletedAt) return false;
@@ -2360,7 +2377,7 @@ export const fetchHoardings = async (forceFresh = false) => {
           
           return true;
         })
-        .map(normalizeHoarding);
+        .map(item => normalizeHoarding(item, snapshot));
 
       if (normalized.length > 0 && typeof window !== 'undefined') {
         try {

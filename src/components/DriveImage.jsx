@@ -39,6 +39,7 @@ export default function DriveImage({
   ...imgProps
 }) {
   const imgRef = React.useRef(null);
+  const retryRef = React.useRef(null);
 
   // The fallback chain records its progress on the DOM node's dataset, and we
   // mutate el.src directly (React does not re-render on that). So when the
@@ -53,6 +54,7 @@ export default function DriveImage({
     delete el.dataset.retriedOnce;
     delete el.dataset.usedPlaceholder;
     if (src) el.src = src;
+    return () => clearTimeout(retryRef.current);
   }, [src]);
 
   const handleError = (event) => {
@@ -85,7 +87,7 @@ export default function DriveImage({
     if (!el.dataset.retriedOnce) {
       el.dataset.retriedOnce = 'true';
       const retryUrl = currentSrc;
-      setTimeout(() => {
+      retryRef.current = setTimeout(() => {
         el.src = retryUrl.includes('?')
           ? `${retryUrl}&_r=${Date.now()}`
           : `${retryUrl}?_r=${Date.now()}`;
