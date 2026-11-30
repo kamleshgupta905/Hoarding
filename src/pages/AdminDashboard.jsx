@@ -13,6 +13,8 @@ import {
     Star, FileSpreadsheet, Presentation, Loader2, AlertTriangle, Info, ArrowUpCircle,
     Edit3, ArrowRightLeft, RotateCcw
 } from 'lucide-react';
+import { verifyDailyFacing } from '../services/dailyFacingVerification';
+import { fetchStaffRelease, STAFF_APK_URL, freshStaffDownloadUrl } from '../services/staffRelease';
 import { analyzeHoardingImage, extractSiteCoordinates, generateVisualLandmarksWithGemini, resolveTwinSiteFacingWithGemini } from '../services/aiService';
 import { saveInventoryEdit, fetchHoardings, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
 import { publishRealtimeMutation } from '../services/firebaseService';
@@ -1395,7 +1397,8 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     const [latestStaffApkRelease, setLatestStaffApkRelease] = useState(null);
 
     const staffApkDownloadUrl = latestStaffApkRelease?.downloadUrl
-        || `https://github.com/kamleshgupta905/Hoarding/releases/download/staff-apk-latest/heera-staff-camera.apk?v=${APP_VERSION}`;
+        || `${STAFF_APK_URL}?latest=1`;
+    const staffApkVersion = latestStaffApkRelease?.version || 'Latest';
 
     useEffect(() => {
         // Fetch latest published desktop release metadata from public releases repository
@@ -1416,22 +1419,34 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             })
             .catch(() => {});
 
-        // Fetch latest published Android Staff Camera APK metadata so Desktop & Web always download the freshest APK build
-        fetch('https://api.github.com/repos/kamleshgupta905/Hoarding/releases/tags/staff-apk-latest', { cache: 'no-store' })
-            .then(res => res.ok ? res.json() : null)
-            .then(data => {
-                if (data) {
-                    const apkAsset = data.assets?.find(a => a.name?.toLowerCase().endsWith('.apk')) || data.assets?.[0];
-                    const updatedStamp = apkAsset?.updated_at ? new Date(apkAsset.updated_at).getTime() : Date.now();
-                    const baseUrl = apkAsset?.browser_download_url || 'https://github.com/kamleshgupta905/Hoarding/releases/download/staff-apk-latest/heera-staff-camera.apk';
-                    setLatestStaffApkRelease({
-                        version: APP_VERSION,
-                        updatedAt: apkAsset?.updated_at || data.published_at || null,
-                        downloadUrl: `${baseUrl}?v=${APP_VERSION}&t=${updatedStamp}`
-                    });
-                }
-            })
-            .catch(() => {});
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        let pending = false;
+        let lastCheck = 0;
+        const refresh = async () => {
+            if (pending || document.visibilityState === 'hidden' || Date.now() - lastCheck < 30000) return;
+            pending = true;
+            lastCheck = Date.now();
+            try {
+                const release = await fetchStaffRelease();
+                if (active && release) setLatestStaffApkRelease(release);
+            } catch { /* Keep the last published release when offline or rate limited. */ }
+            finally { pending = false; }
+        };
+        refresh();
+        const interval = setInterval(refresh, 60000);
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
+        window.addEventListener('online', refresh);
+        return () => {
+            active = false;
+            clearInterval(interval);
+            window.removeEventListener('focus', refresh);
+            document.removeEventListener('visibilitychange', refresh);
+            window.removeEventListener('online', refresh);
+        };
     }, []);
 
     useEffect(() => {
@@ -2711,7 +2726,8 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 });
 
                 // 🧠 Run deep GPS extraction & multi-tier matching (EXIF -> OCR GPS -> Vision AI -> OCR Text)
-                const aiResult = await analyzeHoardingImage(base64Data, hoardings, currentItem.file);
+                const initialMatch = await analyzeHoardingImage(base64Data, hoardings, currentItem.file);
+                const aiResult = await verifyDailyFacing(base64Data, initialMatch, hoardings);
 
                 // 🎯 Resolve Target Hoarding Site with strict index & twin-facing awareness
                 const normStr = (v) => String(v || '').trim().toLowerCase();
@@ -2794,6 +2810,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                     visibleCount: aiResult.visibleCount || 1,
                     status: (matchedData?.STATUS || 'Available'),
                     confidence: aiResult.confidence || 0,
+                    referenceVerified: Boolean(aiResult.referenceVerified),
                     reasoning: aiResult.reasoning || '',
                     analysis: aiResult.analysis || '',
                     gpsCoord: aiResult.gpsCoord || null,
@@ -6296,6 +6313,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 handleClearAppCache={handleClearAppCache}
                 isClearingCache={isClearingCache}
                 staffApkDownloadUrl={staffApkDownloadUrl}
+                staffApkVersion={staffApkVersion}
             />
 
             {/* Add/Edit Asset Modal */}
@@ -7079,11 +7097,11 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                         {/* 📱 Direct Download Staff App Button (No Popup) */}
                         <a 
-                            href={staffApkDownloadUrl}
+                            href={staffApkDownloadUrl} onClick={event => { event.currentTarget.href = freshStaffDownloadUrl(); }}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="topbar-icon-btn" 
-                            title={`Direct Download Heera Staff Camera (Android APK v${APP_VERSION})`}
+                            title={`Direct Download Heera Staff Camera (Android APK ${staffApkVersion})`}
                             style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 10px', width: 'auto', borderRadius: '10px', textDecoration: 'none' }}
                         >
                             <Download size={15} color="#10b981" />
@@ -7635,7 +7653,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
 
                                         <a 
-                                            href={staffApkDownloadUrl}
+                                            href={staffApkDownloadUrl} onClick={event => { event.currentTarget.href = freshStaffDownloadUrl(); }}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             style={{
@@ -7656,7 +7674,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                             title={`Direct Download Heera Staff Camera Android APK (v${APP_VERSION})`}
                                         >
                                             <Download size={14} />
-                                            <span>Download Staff App (v{APP_VERSION})</span>
+                                            <span>Download Staff App ({staffApkVersion})</span>
                                         </a>
 
                                         <button 
@@ -8347,6 +8365,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                         isReviewBatchMatching={isReviewBatchMatching}
                         runAllReviewAiMatches={runAllReviewAiMatches}
                         staffApkDownloadUrl={staffApkDownloadUrl}
+                staffApkVersion={staffApkVersion}
                         hoardings={hoardings}
                         reviewSelections={reviewSelections}
                         setReviewSelections={setReviewSelections}
@@ -8480,6 +8499,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 {activeTab === 'download-app' && (
                     <AdminDownloadAppTab
                         staffApkDownloadUrl={staffApkDownloadUrl}
+                staffApkVersion={staffApkVersion}
                         apkCopied={apkCopied}
                         setApkCopied={setApkCopied}
                     />

@@ -526,7 +526,7 @@ ${refUrl ? `- Reference Photo: ${refUrl}${hasRefPhoto}` : ''}`;
   }).join('\n\n');
 
   const rowFocusNote = options?.rowVerification
-    ? '\n⚠️ ROW / ADJACENT RE-VERIFICATION MODE: Multiple hoardings stand in a close row here. Examine exact left/right buildings, shop signs, gates, trees, divider railings, and pole count from the road intersection across ALL attached reference photos so the exact pole/billboard in the row is chosen!'
+    ? '\nPRIMARY TARGET: If red corner brackets mark a billboard in the live photo, identify THAT structure. Compare the camera-side flyover wall, divider, railings, gates, trees and road perspective. Nearby GPS and the same facing label do not prove the same pole. Distance, watermark text and grid similarity are candidate hints, never a substitute for reference-photo evidence. Do not choose a background billboard over the marked foreground target.\n⚠️ ROW / ADJACENT RE-VERIFICATION MODE: Multiple hoardings stand in a close row here. Examine exact left/right buildings, shop signs, gates, trees, divider railings, and pole count from the road intersection across ALL attached reference photos so the exact pole/billboard in the row is chosen!'
     : '';
 
   const prompt = `You are an expert AI Outdoor Advertising (OOH / Billboard) Traffic & Location Analyst.
@@ -576,10 +576,10 @@ Return ONLY a single valid JSON object (no markdown, no backticks):
 {
   "isHoardingPhoto": true,
   "matchedIndex": 0,
-  "sl": 183,
+  "sl": "selected candidate SL",
   "visibleCount": 1,
   "matchedIndices": [0],
-  "matchedSLs": [183],
+  "matchedSLs": ["selected candidate SL"],
   "facing": "exact facing from selected candidate",
   "status": "Occupied",
   "confidence": 0.99,
@@ -697,6 +697,12 @@ Return ONLY a single valid JSON object (no markdown, no backticks):
           rawSelected = matchedCandidate.site || matchedCandidate;
           candidateFacing = rawSelected.Facing || rawSelected['Traffic View'] || matchedCandidate.facing || '';
         }
+      }
+
+      if (options.dailyVerification) {
+        const confidence = Number(result.confidence || 0);
+        const percent = confidence <= 1 ? confidence * 100 : confidence;
+        if (percent < 75 || !candidateImages.some(item => item.idx === idx)) return null;
       }
 
       const resolvedSL = rawSelected.SL || rawSelected['S. No.'] || rawSelected['SL NO'] || '';

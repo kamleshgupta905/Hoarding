@@ -1,3 +1,4 @@
+import { freshStaffDownloadUrl } from '../../services/staffRelease';
 import React from 'react';
 import { motion } from 'motion/react';
 import {
@@ -7,13 +8,12 @@ import DriveImage from '../DriveImage';
 import { getImageUrl } from '../../services/dataService';
 import { extractSiteCoordinates } from '../../services/aiService';
 import { calculateDistance } from '../../services/geoService';
-import { APP_VERSION } from '../../version';
 
 const AdminStaffReviewTab = ({
     reviewQueue,
     isReviewBatchMatching,
     runAllReviewAiMatches,
-    staffApkDownloadUrl,
+    staffApkDownloadUrl, staffApkVersion = 'Latest',
     hoardings,
     reviewSelections,
     setReviewSelections,
@@ -52,8 +52,8 @@ const AdminStaffReviewTab = ({
                             {isReviewBatchMatching ? 'Matching All Pending...' : `Auto-Match All (${reviewQueue.length})`}
                         </button>
                     )}
-                    <a className="staff-permanent-link" href={staffApkDownloadUrl} target="_blank" rel="noreferrer">
-                        <Download size={16} /> Download Staff App (APK v{APP_VERSION})
+                    <a className="staff-permanent-link" href={staffApkDownloadUrl} onClick={event => { event.currentTarget.href = freshStaffDownloadUrl(); }} target="_blank" rel="noreferrer">
+                        <Download size={16} /> Download Staff App (APK {staffApkVersion})
                     </a>
                 </div>
             </div>
