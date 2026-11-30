@@ -3846,6 +3846,20 @@ function cleanEmptyRowsAndNotify() {
  * Parses standardized filenames: "Meerut_Begum Bridge_Facing_Delhi Road_28.998107_77.705821.jpg"
  * Matches against Google Sheet inventory and bulk updates ImageURL in ~5 seconds.
  */
+// Automated folder matching must never replace an admin/staff master photo.
+function isMissingMasterPhoto_(value) {
+  var url = String(value || '').trim();
+  return !url || /^(data:|blob:)/i.test(url) || /(?:unsplash\.com|placehold\.co)/i.test(url);
+}
+
+function fillMissingMasterPhoto_(sheet, row, column, url) {
+  var cell = sheet.getRange(row, column);
+  // Re-read at write time: an upload may have completed since folder scanning.
+  if (!url || !isMissingMasterPhoto_(cell.getValue())) return false;
+  cell.setValue(url);
+  return true;
+}
+
 function syncDrivePhotosByGpsAndFacing_(data) {
   cleanEmptySheetRows();
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
@@ -3950,6 +3964,7 @@ function syncDrivePhotosByGpsAndFacing_(data) {
   var changedImageRows = [];
 
   for (var i = 1; i < values.length; i++) {
+    if (!isMissingMasterPhoto_(values[i][idxImg])) continue;
     var site = cleanFull(values[i][idxSite]);
     if (!site) continue;
 
@@ -4038,11 +4053,13 @@ function syncDrivePhotosByGpsAndFacing_(data) {
 
   // 🛡️ CRITICAL FIX: Only update changed ImageURL cells!
   // NEVER overwrite other columns (like BookedBy, STATUS, etc.) with stale values!
+  mappedCount = 0;
   if (changedImageRows.length > 0 && idxImg !== -1) {
     for (var k = 0; k < changedImageRows.length; k++) {
-      sheet.getRange(changedImageRows[k].row, idxImg + 1).setValue(changedImageRows[k].url);
+      if (fillMissingMasterPhoto_(sheet, changedImageRows[k].row, idxImg + 1, changedImageRows[k].url)) mappedCount++;
     }
     SpreadsheetApp.flush();
+    if (mappedCount > 0) bumpChangeVersion_('drive:fill-missing-photos', '');
   }
 
   logDebug("DRIVE GPS SYNC COMPLETE | Matched & synced " + mappedCount + " photos to Google Sheet.");
@@ -4244,10 +4261,11 @@ function processPPTs() {
               logDebug("PPT | Writing to Col " + (idxImg + 1) + " (Site: " + assignment.site.key + " | Row: " + assignment.site.row + ")");
 
               var directUrl = "https://lh3.googleusercontent.com/d/" + imgStored.getId();
-              sheet.getRange(assignment.site.row, idxImg + 1).setValue(directUrl);
+              // Legacy scheduled PPT imports also preserve a manually saved master.
+              var filledMaster = fillMissingMasterPhoto_(sheet, assignment.site.row, idxImg + 1, directUrl);
               usedSitesInFile[matchedSiteKey] = true;
-              count++;
-              logDebug("PPT | Link Added: " + directUrl);
+              if (filledMaster) count++;
+              logDebug("PPT | Image extracted; master preserved unless missing: " + directUrl);
             }
           } catch(e) {
             logDebug("PPT | Error processing slide match: " + e.toString());
