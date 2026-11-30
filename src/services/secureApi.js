@@ -236,7 +236,10 @@ export const submitAdminOperation = async ({ type, payload = {}, siteId = '', ba
   let directSucceeded = false;
   try {
     const directResult = await postDirect(combinedPayload, 35000);
-    if (directResult && (directResult.success || directResult.status === 'COMPLETED' || directResult.imageUrl)) {
+    if (directResult?.success === false && type === 'updateHoarding' && directResult.status !== 'PENDING' && directResult.status !== 'CONFLICT') {
+      throw Object.assign(new Error(directResult.error || 'Google Sheet rejected the update.'), { rejected: true });
+    }
+    if (directResult?.status === 'COMPLETED' || (!directResult?.status && (directResult?.success || directResult?.imageUrl))) {
       console.log('⚡ [Fast-Sync] Direct Apps Script response received:', directResult);
       return { ...directResult, operationId, status: 'COMPLETED' };
     }
@@ -244,6 +247,7 @@ export const submitAdminOperation = async ({ type, payload = {}, siteId = '', ba
       directSucceeded = true;
     }
   } catch (directErr) {
+    if (directErr.rejected) throw directErr;
     console.log('ℹ️ Fast-path direct post falling back to opaque post:', directErr.message || directErr);
   }
 
@@ -268,9 +272,11 @@ export const submitAdminOperation = async ({ type, payload = {}, siteId = '', ba
         error.conflict = status.result;
         throw error;
       }
-      if (status && status.status === 'FAILED') throw new Error(status.error || 'Operation failed.');
+      if (status && status.status === 'FAILED') {
+        throw Object.assign(new Error(status.error || 'Operation failed.'), { code: 'OPERATION_FAILED' });
+      }
     } catch (err) {
-      if (err.code === 'CONFLICT' || (err.message && err.message.includes('failed'))) throw err;
+      if (err.code === 'CONFLICT' || err.code === 'OPERATION_FAILED') throw err;
     }
     await sleep(Math.min(3000, baseDelay + attempt * 200));
   }

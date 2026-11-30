@@ -175,4 +175,21 @@ describe('Local Booking Isolation & Serial Number Collision Protection', () => {
     expect(normalized.STATUS).toBe('Available');
     expect(normalized.BookedBy).toBe('');
   });
+
+  it.each([11, 1])('uses the correct booking when the cached booking is %i minutes old', (ageMinutes) => {
+    const site = { UniqueID: 'ADH-001', STATUS: 'Available' };
+    storage.setItem('adh_local_bookings', JSON.stringify({
+      'adh-001': {
+        STATUS: 'Booked', BookedBy: 'Cached client', updatedAt: Date.now() - ageMinutes * 60000,
+      },
+    }));
+    storage.setItem('adh_local_site_edits', JSON.stringify({
+      'adh-001': { STATUS: 'Booked', BookedBy: 'Updated client', updatedAt: Date.now() },
+    }));
+
+    expect(normalizeHoarding(site)).toMatchObject({
+      STATUS: 'Booked',
+      BookedBy: ageMinutes > 10 ? 'Updated client' : 'Cached client',
+    });
+  });
 });

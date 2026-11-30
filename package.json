@@ -4,7 +4,7 @@
   "version": "1.8.67",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": "^24.12.0"
   },
   "scripts": {
     "prebuild": "node scripts/sync-version.js",

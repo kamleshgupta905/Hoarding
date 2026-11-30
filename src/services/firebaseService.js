@@ -527,8 +527,9 @@ function mergeIncomingRealtimeEventIntoLocalCache(event) {
       ? event.keys.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
       : [];
     const derivedKeys = computeRealtimeMatchingKeys(fields, siteId);
-    const allKeys = Array.from(new Set([...(siteId ? [siteId] : []), ...explicitKeys, ...derivedKeys]));
-    const primaryKey = siteId || allKeys[0] || `site_${now}`;
+    const primaryKey = siteId || explicitKeys[0] || derivedKeys[0] || `site_${now}`;
+    const prev = cachedServerRealtimeState.mutations[primaryKey];
+    const allKeys = Array.from(new Set([primaryKey, ...explicitKeys, ...derivedKeys, ...(prev?.keys || [])]));
 
     if (allKeys.length > 0) {
       const keySet = new Set(allKeys);
@@ -537,7 +538,6 @@ function mergeIncomingRealtimeEventIntoLocalCache(event) {
       );
     }
 
-    const prev = cachedServerRealtimeState.mutations[primaryKey];
     const mergedFields = {
       ...(prev?.fields || {}),
       ...fields,

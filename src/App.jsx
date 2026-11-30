@@ -308,8 +308,8 @@ function App() {
           const le = localSiteEdits[k] || (rtMutations[k]?.fields ? { ...rtMutations[k].fields, updatedAt: rtMutations[k].updatedAt } : null);
           if (le && (Date.now() - (Number(le.updatedAt) || 0)) < EDIT_WINDOW_MS) {
             const { updatedAt: _u, ...editFields } = le;
-            // Do not allow a transient blob: URL in local edits to overwrite a valid remote URL
-            if (editFields.ImageURL && String(editFields.ImageURL).startsWith('blob:')) {
+            // Only a durable photo URL can override the image read from the Sheet.
+            if (!editFields.ImageURL || /^(blob:|data:)/i.test(editFields.ImageURL)) {
               delete editFields.ImageURL;
               delete editFields.imageurl;
               delete editFields['Image URL'];
@@ -594,7 +594,12 @@ function App() {
               hKeys.some((hk) => targetKeys.has(String(hk).toLowerCase()));
             if (isMatch) {
               matched = true;
-              return normalizeHoarding({ ...h, ...incomingFields });
+              const image = incomingFields.ImageURL;
+              return normalizeHoarding({
+                ...h,
+                ...incomingFields,
+                ImageURL: /^https?:\/\//i.test(image || '') ? image : h.ImageURL,
+              });
             }
             return h;
           });

@@ -612,10 +612,33 @@ function getStaffLinkToken_(sessionToken) {
 
 function submitStaffPhoto_(data) {
   var clientUploadId = String(data.clientUploadId || Utilities.getUuid());
-  var output = staffUploadPhoto(data);
-  var result = parseTextOutput_(output);
-  CacheService.getScriptCache().put('staff-upload:' + clientUploadId, JSON.stringify(result), 21600);
-  return res({ success: !!result.success, clientUploadId: clientUploadId, status: result.success ? 'COMPLETED' : 'FAILED' });
+  var cache = CacheService.getScriptCache();
+  var key = 'staff-upload:' + clientUploadId;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var prior = JSON.parse(cache.get(key) || 'null');
+    if (prior && prior.success) return res({ success: true, clientUploadId: clientUploadId, status: 'COMPLETED' });
+    if (cache.get(key + ':working')) return res({ clientUploadId: clientUploadId, status: 'PENDING' });
+    var sheet = getStaffUploadsSheet();
+    var count = sheet.getLastRow() - 1;
+    if (count > 0 && sheet.getRange(2, 1, count, 1).createTextFinder(clientUploadId).matchEntireCell(true).findNext()) {
+      cache.put(key, JSON.stringify({ success: true, uploadId: clientUploadId }), 21600);
+      return res({ success: true, clientUploadId: clientUploadId, status: 'COMPLETED' });
+    }
+    cache.remove(key);
+    cache.put(key + ':working', '1', 420);
+  } finally {
+    lock.releaseLock();
+  }
+  try {
+    data.clientUploadId = clientUploadId;
+    var result = parseTextOutput_(staffUploadPhoto(data));
+    cache.put(key, JSON.stringify(result), 21600);
+    return res({ success: !!result.success, clientUploadId: clientUploadId, status: result.success ? 'COMPLETED' : 'FAILED' });
+  } finally {
+    cache.remove(key + ':working');
+  }
 }
 
 function getStaffUploadStatus_(clientUploadId, staffToken) {
@@ -2101,7 +2124,7 @@ function updateHoardingDetails(data) {
     });
 
     if (rowIndex === -1) {
-      if (data.fileData) {
+      if (data.fileData && !data.requireExistingSite) {
         var newRow = new Array(headers.length);
         for (var c = 0; c < headers.length; c++) newRow[c] = "";
         newRow[idxSite] = siteSearchTerm;
@@ -2132,6 +2155,13 @@ function updateHoardingDetails(data) {
     var idxImg = findImageColumn(headers);
     var idxHistory = findHistoryColumn(headers);
     logDebug("UPDATE | Site: " + siteSearchTerm + " | Row: " + rowIndex + " | idxImg: " + idxImg + " | idxHistory: " + idxHistory + " | hasFile: " + (!!data.fileData));
+
+    var fileUrl = '';
+    if (data.fileData) {
+      if (idxImg === -1) return res({ success: false, error: 'Photo column not found.' });
+      fileUrl = uploadImageToDrive(data);
+      if (!fileUrl) return res({ success: false, error: 'Could not save the photo to Google Drive.' });
+    }
 
     // 2. Update specified fields (General Edit)
     if (data.fields) {
@@ -2270,70 +2300,62 @@ function updateHoardingDetails(data) {
     }
 
     // 4. Handle Image Upload - DIRECT WRITE to cell
-    if (data.fileData) {
-      var fileUrl = uploadImageToDrive(data);
-      
-      if (fileUrl) {
-        logDebug("UPDATE IMG OK | URL: " + fileUrl);
-        
-        // Check for specific modes: 
-        // 'archive' = New file -> History
-        // 'archive_existing' = Current Master -> History, New file -> Master
-        
-        var historyUpdated = false;
-        if (idxHistory === -1 && (data.mode === 'archive' || data.mode === 'both' || data.mode === 'archive_existing' || (data.fields && data.fields.ExecutionHistory))) {
-          var newHistCol = sheet.getLastColumn() + 1;
-          sheet.getRange(1, newHistCol).setValue('ExecutionHistory');
-          headers = getAllHeaders(sheet);
-          idxHistory = newHistCol - 1;
+    if (fileUrl) {
+      logDebug("UPDATE IMG OK | URL: " + fileUrl);
+
+      // Check for specific modes:
+      // 'archive' = New file -> History
+      // 'archive_existing' = Current Master -> History, New file -> Master
+
+      if (idxHistory === -1 && (data.mode === 'archive' || data.mode === 'both' || data.mode === 'archive_existing' || (data.fields && data.fields.ExecutionHistory))) {
+        var newHistCol = sheet.getLastColumn() + 1;
+        sheet.getRange(1, newHistCol).setValue('ExecutionHistory');
+        headers = getAllHeaders(sheet);
+        idxHistory = newHistCol - 1;
+      }
+
+      if (idxHistory !== -1) {
+        var currentHistory = String(sheet.getRange(rowIndex, idxHistory + 1).getValue() || '').trim();
+        var itemToArchive = null;
+
+        if (data.mode === 'archive_existing') {
+          var existingMaster = sheet.getRange(rowIndex, idxImg + 1).getValue();
+          if (existingMaster && existingMaster.toString().indexOf('http') > -1) {
+            itemToArchive = existingMaster + "|" + new Date().getTime();
+            logDebug("UPDATE | Archiving EXISTING master to history before update: " + itemToArchive);
+          }
+        } else if (data.mode === 'archive' || data.mode === 'both' || data.isDailyProof) {
+          var gpsSuffix = data.gps ? ("|" + String(data.gps).trim().replace(/,/g, ' ')) : "";
+          itemToArchive = fileUrl + "|" + new Date().getTime() + gpsSuffix;
+          logDebug("UPDATE | Archiving NEW upload to history: " + itemToArchive);
         }
 
-        if (idxHistory !== -1) {
-          var currentHistory = String(sheet.getRange(rowIndex, idxHistory + 1).getValue() || '').trim();
-          var itemToArchive = null;
-
-          if (data.mode === 'archive_existing') {
-            var existingMaster = sheet.getRange(rowIndex, idxImg + 1).getValue();
-            if (existingMaster && existingMaster.toString().indexOf('http') > -1) {
-              itemToArchive = existingMaster + "|" + new Date().getTime();
-              logDebug("UPDATE | Archiving EXISTING master to history before update: " + itemToArchive);
-            }
-          } else if (data.mode === 'archive' || data.mode === 'both' || data.isDailyProof) {
-            var gpsSuffix = data.gps ? ("|" + String(data.gps).trim().replace(/,/g, ' ')) : "";
-            itemToArchive = fileUrl + "|" + new Date().getTime() + gpsSuffix; 
-            logDebug("UPDATE | Archiving NEW upload to history: " + itemToArchive);
+        if (itemToArchive) {
+          if (currentHistory && (currentHistory.indexOf('data:image/') !== -1 || currentHistory.indexOf('base64') !== -1)) {
+            var histParts = currentHistory.split(',');
+            currentHistory = histParts.filter(function(hp) {
+              return hp.indexOf('data:image/') === -1 && hp.indexOf('base64') === -1 && hp.length < 3000;
+            }).join(',');
           }
-
-          if (itemToArchive) {
-            if (currentHistory && (currentHistory.indexOf('data:image/') !== -1 || currentHistory.indexOf('base64') !== -1)) {
-              var histParts = currentHistory.split(',');
-              currentHistory = histParts.filter(function(hp) {
-                return hp.indexOf('data:image/') === -1 && hp.indexOf('base64') === -1 && hp.length < 3000;
-              }).join(',');
-            }
-            // Backfill timestamps on any pre-existing undated entries in this row
-            // while we are already rewriting the cell. Existing valid timestamps
-            // are preserved; only the undated ones are stamped.
-            var healedHistory = normalizeHistoryString_(currentHistory);
-            var updatedHistory = healedHistory ? (healedHistory + "," + itemToArchive) : itemToArchive;
-            sheet.getRange(rowIndex, idxHistory + 1).setValue(updatedHistory);
-            SpreadsheetApp.flush();
-            historyUpdated = true;
-          }
+          // Backfill timestamps on any pre-existing undated entries in this row
+          // while we are already rewriting the cell. Existing valid timestamps
+          // are preserved; only the undated ones are stamped.
+          var healedHistory = normalizeHistoryString_(currentHistory);
+          var updatedHistory = healedHistory ? (healedHistory + "," + itemToArchive) : itemToArchive;
+          sheet.getRange(rowIndex, idxHistory + 1).setValue(updatedHistory);
+          SpreadsheetApp.flush();
         }
+      }
 
-        // Only update master image if mode is NOT 'archive', or if master image is currently empty
-        var currentMaster = idxImg !== -1 ? String(sheet.getRange(rowIndex, idxImg + 1).getValue() || '').trim() : '';
-        if (idxImg !== -1 && (data.mode !== 'archive' || !currentMaster || currentMaster.indexOf('unsplash.com') !== -1)) {
-          var allImgCols = findAllImageColumns(headers);
-          for (var ic2 = 0; ic2 < allImgCols.length; ic2++) {
-            sheet.getRange(rowIndex, allImgCols[ic2] + 1).setValue(fileUrl);
-          }
-          SpreadsheetApp.flush(); 
-          logDebug("UPDATE WROTE ImageURL to Row " + rowIndex + " Cols " + allImgCols.join(','));
+      // Only update master image if mode is NOT 'archive', or if master image is currently empty
+      var currentMaster = idxImg !== -1 ? String(sheet.getRange(rowIndex, idxImg + 1).getValue() || '').trim() : '';
+      if (idxImg !== -1 && (data.mode !== 'archive' || !currentMaster || currentMaster.indexOf('unsplash.com') !== -1)) {
+        var allImgCols = findAllImageColumns(headers);
+        for (var ic2 = 0; ic2 < allImgCols.length; ic2++) {
+          sheet.getRange(rowIndex, allImgCols[ic2] + 1).setValue(fileUrl);
         }
-      } else {
-        logDebug("UPDATE IMG FAILED - uploadImageToDrive returned null");
+        SpreadsheetApp.flush();
+        logDebug("UPDATE WROTE ImageURL to Row " + rowIndex + " Cols " + allImgCols.join(','));
       }
     }
 

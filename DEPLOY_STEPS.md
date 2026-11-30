@@ -7,13 +7,7 @@ Do kaam karne hain. Dono ke bina fixes active nahi honge.
 ## 1️⃣ Vercel Environment Variables
 
 ### Kya karna hai
-Vercel dashboard kholo → apna project (`hoarding-hd9a`) → **Settings** → **Environment Variables** → teen variables add karo:
-
-| Name | Value |
-|---|---|
-| `VITE_GROQ_API_KEY` | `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` |
-| `VITE_GEMINI_API_KEY_1` | `AQ.Ab8RN6IR8j97v_TwvrhH8cB-HXI2y6-XDmPD6fjpsPHFUI1v-g` |
-| `VITE_GEMINI_API_KEY_2` | `AQ.Ab8RN6KKCBjZXkMCVP50IXHFI_oeqS88iQoSJ7wHw_fAtCc1JQ` |
+Vercel dashboard kholo → apna project (`hoarding-hd9a`) → **Settings** → **Environment Variables** → apni nayi Gemini key ko `GEMINI_API_KEY` ke naam se add karo. Extra keys ke liye `GEMINI_API_KEY_1` se `GEMINI_API_KEY_4` tak names use kar sakte ho.
 
 Har ek ke liye **Production, Preview, Development** teeno checkbox tick karna.
 
@@ -26,7 +20,7 @@ Redeploy ke baad site kholo → Admin Dashboard → koi AI feature chalao (PPT i
 ```bash
 npx vercel login
 npx vercel link
-npx vercel env add VITE_GROQ_API_KEY production
+npx vercel env add GEMINI_API_KEY production
 # (value paste karo jab poochhe)
 npx vercel --prod
 ```

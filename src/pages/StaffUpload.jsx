@@ -556,6 +556,10 @@ const StaffUpload = () => {
     const [overrideDesktop, setOverrideDesktop] = React.useState(false);
     const [copiedLink, setCopiedLink] = React.useState(false);
 
+    const queueDialog = React.useRef(null);
+    const [queueOpen, setQueueOpen] = React.useState(false);
+    const [queueItems, setQueueItems] = React.useState([]);
+    const [syncError, setSyncError] = React.useState('');
     const [pendingCount, setPendingCount] = React.useState(0);
     const [uploadedCount, setUploadedCount] = React.useState(getStoredUploadedCount);
     const [lastGps, setLastGps] = React.useState(null);
@@ -696,6 +700,15 @@ const StaffUpload = () => {
         setPendingCount(await countPendingStaffPhotos());
     }, []);
 
+    React.useEffect(() => {
+        if (!queueOpen) return;
+        let active = true;
+        getPendingStaffPhotos().then(items => {
+            if (active) setQueueItems(items.map(({ id, matchedSite, capturedAt }) => ({ id, matchedSite, capturedAt })));
+        }).catch(() => { if (active) setSyncError('Could not read the saved photos on this device.'); });
+        return () => { active = false; };
+    }, [queueOpen, pendingCount]);
+
     const saveUploadedCount = React.useCallback((updater) => {
         setUploadedCount(current => {
             const next = typeof updater === 'function' ? updater(current) : updater;
@@ -707,6 +720,7 @@ const StaffUpload = () => {
     const flushQueue = React.useCallback(async () => {
         if (flushingRef.current || !navigator.onLine) return;
         flushingRef.current = true;
+        setSyncError('');
         setIsUploading(true);
 
         try {
@@ -745,7 +759,8 @@ const StaffUpload = () => {
                     if (lastCaptureIdRef.current === item.id) setLatestStillPending(false);
                     await refreshPendingCount();
                     saveUploadedCount(count => count + 1);
-                } catch {
+                } catch (error) {
+                    setSyncError(error.message || 'Upload could not be confirmed.');
                     break;
                 }
             }
@@ -861,7 +876,7 @@ const StaffUpload = () => {
     React.useEffect(() => {
         if (isDesktop && !overrideDesktop) return;
 
-        migrateLegacyStaffQueue().then(refreshPendingCount);
+        migrateLegacyStaffQueue().then(refreshPendingCount).then(flushQueue).catch(() => setSyncError('Could not open saved photos on this device.'));
         const camTimer = setTimeout(() => {
             startCamera();
         }, 50);
@@ -920,7 +935,6 @@ const StaffUpload = () => {
             }
         }
 
-        flushQueue();
         return () => {
             window.clearTimeout(camTimer);
             window.clearTimeout(gpsInitTimer);
@@ -1551,7 +1565,7 @@ const StaffUpload = () => {
                                         {matchBanner.status}
                                     </span>
                                     <span>• {matchBanner.distance}m away</span>
-                                    <span>• Sent to Admin Review ✅</span>
+                                    <span>• {latestStillPending ? 'Saved on device' : 'Upload captured'}</span>
                                 </div>
                             </div>
                         </>
@@ -1566,12 +1580,36 @@ const StaffUpload = () => {
                     <strong>{uploadedCount}</strong>
                     <span>Uploaded</span>
                 </div>
-                <div style={pendingCount > 0 ? { borderColor: 'rgba(245, 158, 11, 0.6)', background: 'rgba(245, 158, 11, 0.2)' } : {}}>
-                    <RefreshCw size={18} className={isUploading || isAiMatching ? 'spin' : ''} style={pendingCount > 0 ? { color: '#f59e0b' } : {}} />
+                <button type="button" className="staff-queue-action"
+                    disabled={!pendingCount || !isOnline || isUploading}
+                    onClick={flushQueue} aria-label={`Retry upload of ${pendingCount} pending photos`}>
+                    <RefreshCw size={18} className={isUploading ? 'spin' : ''} />
                     <strong>{pendingCount}</strong>
-                    <span>{isAiMatching ? 'Matching...' : isUploading ? 'Syncing...' : pendingCount > 0 ? 'Queued' : 'Synced'}</span>
-                </div>
+                    <span>{isUploading ? 'Uploading…' : pendingCount ? (isOnline ? 'Retry sync' : 'On device') : 'All synced'}</span>
+                </button>
+                {pendingCount > 0 && <button className="staff-queue-link" type="button" onClick={() => {
+                    queueDialog.current.showModal();
+                    setQueueOpen(true);
+                }}>View queue</button>}
+                {syncError && pendingCount > 0 && <p className="staff-sync-error" role="status">{syncError}</p>}
             </div>
+
+            <dialog ref={queueDialog} className="staff-queue-dialog" aria-labelledby="staff-queue-title" onClose={() => setQueueOpen(false)}>
+                <header>
+                    <h2 id="staff-queue-title">Pending uploads ({pendingCount})</h2>
+                    <button type="button" onClick={() => queueDialog.current.close()}>Close</button>
+                </header>
+                {pendingCount === 0 ? <p>All photos synced.</p> : <ol>
+                    {queueItems.map(item => <li key={item.id}>
+                        <strong>{item.matchedSite || 'Site awaiting review'}</strong>
+                        <time dateTime={item.capturedAt}>{new Date(item.capturedAt).toLocaleString()}</time>
+                    </li>)}
+                </ol>}
+                {syncError && <p role="status">{syncError}</p>}
+                <button type="button" disabled={!isOnline || isUploading || !pendingCount} onClick={flushQueue}>
+                    {isUploading ? 'Uploading…' : isOnline ? 'Sync pending photos' : 'Waiting for connection'}
+                </button>
+            </dialog>
 
             {/* 🧭 Live Heads-Up Display (HUD): Nearest Site, Distance, Compass Facing, GPS */}
             <div className="staff-hud-container">

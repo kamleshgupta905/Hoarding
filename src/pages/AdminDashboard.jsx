@@ -14,7 +14,7 @@ import {
     Edit3, ArrowRightLeft, RotateCcw
 } from 'lucide-react';
 import { analyzeHoardingImage, extractSiteCoordinates, generateVisualLandmarksWithGemini, resolveTwinSiteFacingWithGemini } from '../services/aiService';
-import { fetchHoardings, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
+import { saveInventoryEdit, fetchHoardings, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
 import { publishRealtimeMutation } from '../services/firebaseService';
 import { generateMasterMediaPlanPptx } from '../services/presentationService';
 import ImageLightbox from '../components/ImageLightbox';
@@ -4364,6 +4364,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
     const handleEditAsset = async (e) => {
         e.preventDefault();
+        setIsLoading(true);
         try {
             let fileData = null;
             let mimeType = null;
@@ -4526,6 +4527,16 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             }
             fullUpdatedFields.BookingSchedule = existingSlots;
 
+            const savedImage = await saveInventoryEdit({
+                siteName: targetSite['Locality Site Location'] || targetSite['Location '] || targetSite.Location,
+                siteId: targetSite.UniqueID || targetSite['Unique ID'] || targetSite.ID || targetSite._SiteID || '',
+                sl: targetSL,
+                facing: targetSite.Facing || targetSite['Traffic View'] || '',
+                fields: { ...fullUpdatedFields, BookingSchedule: JSON.stringify(existingSlots) },
+                fileData,
+                mimeType
+            });
+            if (savedImage) imageKeys.forEach(key => { fullUpdatedFields[key] = savedImage; });
             recordLocalSiteEdit(targetSite, fullUpdatedFields);
 
             const isMatchingSite = (h) =>
@@ -4553,88 +4564,6 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             setSelectedHoarding(null);
             setFormData({});
             setSelectedAssetFile(null);
-
-            // 2. Background sync to Google Sheet & Google Drive (via pureUpload for instant Drive URL)
-            (async () => {
-                try {
-                    const syncPayloadFields = {
-                        ...fullUpdatedFields,
-                        BookingSchedule: JSON.stringify(existingSlots),
-                        SL: targetSL || fullUpdatedFields.SL || '',
-                        _SiteID: targetId || fullUpdatedFields._SiteID || '',
-                        status: fullUpdatedFields.STATUS,
-                        Status: fullUpdatedFields.STATUS,
-                        STATUS: fullUpdatedFields.STATUS,
-                        BookedBy: fullUpdatedFields.BookedBy || '',
-                        BookingStart: fullUpdatedFields.BookingStart || '',
-                        BookingEnd: fullUpdatedFields.BookingEnd || ''
-                    };
-                    let resolvedDriveUrl = '';
-                    if (selectedAssetFile && fileData) {
-                        imageKeys.forEach(k => delete syncPayloadFields[k]);
-                        try {
-                            const pureRes = await syncToGoogleSheet({
-                                action: 'pureUpload',
-                                fileData: fileData,
-                                mimeType: mimeType || 'image/jpeg',
-                                siteName: targetSite["Locality Site Location"] || targetSite["Location "] || targetSite.Location || siteLocationName,
-                                city: siteCityName,
-                                locality: siteLocalityName
-                            });
-                            resolvedDriveUrl = pureRes?.url || pureRes?.imageUrl || pureRes?.result?.url || '';
-                        } catch {}
-                    }
-                    if (resolvedDriveUrl) {
-                        const directUrl = getDirectDriveLink(resolvedDriveUrl);
-                        const imgUpdates = {};
-                        imageKeys.forEach(k => {
-                            imgUpdates[k] = directUrl;
-                            syncPayloadFields[k] = directUrl;
-                        });
-                        recordLocalSiteEdit(targetSite, { ...fullUpdatedFields, ...imgUpdates });
-                        setHoardings(prev => {
-                            const next = prev.map(h => isMatchingSite(h) ? { ...h, ...imgUpdates } : h);
-                            try {
-                                localStorage.setItem('hoardings_cache', JSON.stringify(next));
-                                localStorage.setItem('last_hoardings_update', Date.now().toString());
-                            } catch {}
-                            return next;
-                        });
-                    }
-
-                    const syncRes = await syncToGoogleSheet({
-                        action: 'updateHoarding',
-                        siteName: targetSite["Locality Site Location"] || targetSite["Location "] || targetSite.Location,
-                        siteId: targetSite.UniqueID || targetSite["Unique ID"] || targetSite.ID || targetSite._SiteID || '',
-                        sl: targetSL || '',
-                        facing: formData.Facing || targetSite.Facing || '',
-                        fields: syncPayloadFields,
-                        fileData: resolvedDriveUrl ? null : fileData,
-                        mimeType: mimeType
-                    });
-
-                    const driveUrl = resolvedDriveUrl || syncRes?.imageUrl || syncRes?.fileUrl || syncRes?.result?.imageUrl || syncRes?.data?.imageUrl || '';
-                    if (driveUrl) {
-                        const directUrl = getDirectDriveLink(driveUrl);
-                        const imgUpdates = {};
-                        imageKeys.forEach(k => { imgUpdates[k] = directUrl; });
-                        recordLocalSiteEdit(targetSite, { ...fullUpdatedFields, ...imgUpdates });
-                        setHoardings(prev => {
-                            const next = prev.map(h => isMatchingSite(h) ? { ...h, ...imgUpdates } : h);
-                            try {
-                                localStorage.setItem('hoardings_cache', JSON.stringify(next));
-                                localStorage.setItem('last_hoardings_update', Date.now().toString());
-                            } catch {}
-                            return next;
-                        });
-                    }
-                    if (typeof window !== 'undefined') {
-                        window.dispatchEvent(new CustomEvent('hoardings:sync-requested'));
-                    }
-                } catch (err) {
-                    console.warn("Update background sync notice:", err);
-                }
-            })();
         } catch (err) {
             showToast("Error updating asset: " + err.message, "error");
         } finally {
@@ -6801,7 +6730,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                     </button>
                                 )}
                                 <button type="button" className="btn-secondary" onClick={() => { setIsAddModalOpen(false); setIsEditModalOpen(false); setSelectedAssetFile(null); }}>Cancel</button>
-                                <button type="submit" className="btn-primary-admin">{isAddModalOpen ? 'Create Media Asset' : 'Save Changes'}</button>
+                                <button type="submit" disabled={isLoading} className="btn-primary-admin">{isLoading ? 'Saving…' : isAddModalOpen ? 'Create Media Asset' : 'Save Changes'}</button>
                             </div>
                         </form>
                     </div>

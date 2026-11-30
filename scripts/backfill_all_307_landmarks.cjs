@@ -9,12 +9,13 @@ const SHEET_NAME = 'Hoardings_Master';
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwmtW7Y71md_XoIk8A0JWrsWKSN-YuFgCcdahe5R56mADlGtH-t9Pj98YhPt3-Z1DoI5g/exec';
 const CACHE_FILE = path.join(__dirname, 'landmarks_307_cache.json');
 
-const GEMINI_KEYS = [
-  'AQ.Ab8RN6JX5X6bvAY9y-iBaVbdO_nAC49puDmbVyvGDZCkhGHHxQ',
-  'AQ.Ab8RN6JloH5_7Hu50bxb4ODlyw0sG07RmWtNE57_JlGI09tPAw',
-  'AQ.Ab8RN6KKuExOPSzweXaW0-4rEziM3GmonFb3-rvxHDc-ohOBcQ',
-  'AQ.Ab8RN6KpJdKYy-63CLrqiPDSuEP8LW2Q2ioYPDLIIs5IdA560g'
-];
+const GEMINI_KEYS = [...new Set([
+  process.env.GEMINI_API_KEY,
+  process.env.GEMINI_API_KEY_1,
+  process.env.GEMINI_API_KEY_2,
+  process.env.GEMINI_API_KEY_3,
+  process.env.GEMINI_API_KEY_4,
+].map(key => key?.trim()).filter(Boolean))];
 
 function loadCache() {
   if (fs.existsSync(CACHE_FILE)) {
@@ -174,7 +175,10 @@ async function main() {
   console.log(`Sites to generate: ${tasksToGenerate.length}`);
 
   let genDone = 0;
-  const numWorkers = 4;
+  if (tasksToGenerate.length > 0 && GEMINI_KEYS.length === 0) {
+    throw new Error('Set GEMINI_API_KEY before generating missing landmarks.');
+  }
+  const numWorkers = Math.min(4, GEMINI_KEYS.length);
   const workerQueues = Array.from({ length: numWorkers }, () => []);
   tasksToGenerate.forEach((t, idx) => {
     workerQueues[idx % numWorkers].push(t);
@@ -260,4 +264,7 @@ async function main() {
   console.log(`==================================================`);
 }
 
-main().catch(console.error);
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
