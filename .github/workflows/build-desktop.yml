@@ -5,6 +5,10 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: desktop-release-publish
+  cancel-in-progress: false
+
 jobs:
   build-windows:
     name: 🖥️ Build Admin Desktop App (.exe)
@@ -27,21 +31,9 @@ jobs:
       - name: 📦 Install Dependencies
         run: npm install --legacy-peer-deps
 
-      - name: 🔢 Auto-Bump Version If Tag Exists (Ensures Auto-Update Always Triggers)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: 🔢 Choose Version Above All Published Desktop Releases
         run: |
-          $pkg = Get-Content -Raw -Path package.json | ConvertFrom-Json
-          $tag = "v" + $pkg.version
-          Write-Host "Checking if release tag $tag already exists..."
-          while (git tag -l $tag) {
-              Write-Host "Tag $tag already exists! Auto-bumping patch version so electron-updater triggers update..."
-              npm version patch --no-git-tag-version
-              $pkg = Get-Content -Raw -Path package.json | ConvertFrom-Json
-              $tag = "v" + $pkg.version
-          }
-          Write-Host "Final target release version: $($pkg.version) ($tag)"
+          node scripts/prepare-desktop-release.js
           node scripts/sync-version.js
 
       - name: ⚡ Build Latest Admin Web & Package Desktop App (.exe)
