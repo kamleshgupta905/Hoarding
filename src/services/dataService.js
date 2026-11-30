@@ -338,10 +338,12 @@ export const normalizeHoarding = (item) => {
   });
 
   const localBookings = typeof window !== 'undefined' ? getLocalBookings() : {};
+  const bookingCutoff = Date.now() - 10 * 60 * 1000;
   let localBooking = null;
   for (const k of candidateKeys) {
-    if (localBookings[k]) {
-      localBooking = localBookings[k];
+    const booking = localBookings[k];
+    if (Number(booking?.updatedAt) > bookingCutoff && ['Available', 'Booked', 'Occupied'].includes(booking.STATUS)) {
+      localBooking = booking;
       break;
     }
   }
@@ -351,21 +353,16 @@ export const normalizeHoarding = (item) => {
   let bookingStart = item.BookingStart || item.bookingStart || '';
   let bookingEnd = item.BookingEnd || item.bookingEnd || '';
 
-  if (localBooking) {
-    const isRecentLocal = (Date.now() - (Number(localBooking.updatedAt) || 0)) < 600000; // 10 minutes (bypasses 5-min GViz cache)
-    if (isRecentLocal) {
-      if (localBooking.STATUS === 'Available') {
-        status = 'Available';
-        bookedBy = '';
-        bookingStart = '';
-        bookingEnd = '';
-      } else if (localBooking.STATUS === 'Booked' || localBooking.STATUS === 'Occupied') {
-        status = localBooking.STATUS;
-        bookedBy = localBooking.BookedBy || bookedBy;
-        bookingStart = localBooking.BookingStart || bookingStart;
-        bookingEnd = localBooking.BookingEnd || bookingEnd;
-      }
-    }
+  if (localBooking?.STATUS === 'Available') {
+    status = 'Available';
+    bookedBy = '';
+    bookingStart = '';
+    bookingEnd = '';
+  } else if (localBooking?.STATUS === 'Booked' || localBooking?.STATUS === 'Occupied') {
+    status = localBooking.STATUS;
+    bookedBy = localBooking.BookedBy || bookedBy;
+    bookingStart = localBooking.BookingStart || bookingStart;
+    bookingEnd = localBooking.BookingEnd || bookingEnd;
   }
 
   // Canonicalize master image across all possible sheet column headers

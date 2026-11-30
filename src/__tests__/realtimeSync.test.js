@@ -152,5 +152,18 @@ describe('Hybrid Real-Time Inventory Sync & Google Drive Image Engine', () => {
     expect(state.mutations['meerut_abulane entrance_zero mile']?.fields?.ImageURL).toBe(driveImage);
     expect(state.mutations['abulane entrance_zero mile']?.fields?.ImageURL).toBe(driveImage);
     expect(state.mutations['meerut_abulane_entrance_zero_mile']?.fields?.ImageURL).toBe(driveImage);
+
+    await publishRealtimeMutation({
+      action: 'UPDATE_BOOKING',
+      siteId: safeId.toLowerCase(),
+      fields: { STATUS: 'Booked', BookedBy: 'New client' },
+    });
+
+    const sheetRowMutation = state.mutations['meerut_abulane entrance_zero mile'];
+    expect(sheetRowMutation.fields).toMatchObject({
+      STATUS: 'Booked',
+      BookedBy: 'New client',
+      ImageURL: driveImage,
+    });
   });
 });
