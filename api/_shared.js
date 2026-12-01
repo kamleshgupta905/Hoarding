@@ -90,6 +90,7 @@ export function buildGenerateConfig(body, model) {
   const isLite = model.includes('lite');
 
   if (!isGemini4) {
+    if (typeof rawCfg.temperature === 'number') config.temperature = rawCfg.temperature;
     if (typeof rawCfg.maxOutputTokens === 'number') {
       config.maxOutputTokens = rawCfg.maxOutputTokens;
     }
