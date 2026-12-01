@@ -1,3 +1,4 @@
+import { matchKnownReferencePhoto } from './knownReferenceMatching';
 import ExifReader from 'exifreader';
 import { matchGeofencedHoardingWithGemini, matchDailyExecutionProofWithAI, extractSitesFromRawDataWithGemini, resolveTwinSiteFacingWithGemini, generateVisualLandmarksWithGemini } from './geminiService.js';
 import { calculateSiteBearing, getCompassBearingDiff } from './geoService.js';
@@ -1107,6 +1108,10 @@ export const analyzeHoardingImage = async (base64Image, locationList, rawFile = 
     if (!base64Image || !Array.isArray(locationList) || !locationList.length) {
         return { matchedLocation: null, status: 'Available', confidence: 0, reasoning: 'Image or master inventory missing.' };
     }
+
+    // A curated near-identical reference identifies the face, even if nearby GPS pins overlap.
+    const archivedMatch = await matchKnownReferencePhoto(base64Image, locationList);
+    if (archivedMatch) return archivedMatch;
 
     const liveGpsRaw = options?.liveGps || options?.gps || (rawFile && typeof rawFile === 'object' && !rawFile.name && (rawFile.lat || rawFile.latitude) ? rawFile : null);
     const initialFacing = options?.facing || options?.initialFacing || null;

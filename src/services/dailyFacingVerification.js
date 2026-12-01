@@ -1,4 +1,4 @@
-import { resolveTwinSiteFacingWithGemini } from './geminiService';
+import { verifyFacingCandidates } from './pairwiseFacingVerification';
 const slOf = site => String(site?.SL || site?.['S. No.'] || site?.['SL NO'] || '').trim();
 const facingOf = site => site?.Facing || site?.['Traffic View'] || '';
 
@@ -19,7 +19,8 @@ export async function verifyDailyFacing(image, match, sites) {
   };
   if (candidates.length < 2) return unresolved;
   try {
-    const resolved = await resolveTwinSiteFacingWithGemini(image, candidates, { rowVerification: true, dailyVerification: true });
+    const pair = await verifyFacingCandidates(image, candidates, match.matchedIndex ?? sites.indexOf(match.site));
+    const resolved = pair ? { matchedCandidate: pair.candidate, confidence: pair.score, reasoning: pair.reasoning } : null;
     const confidence = Number(resolved?.confidence || 0);
     const percent = confidence <= 1 ? confidence * 100 : confidence;
     if (!resolved || resolved.isHoardingPhoto === false || percent < 75) return unresolved;
@@ -31,8 +32,8 @@ export async function verifyDailyFacing(image, match, sites) {
       ...match, site, sl: slOf(site), matchedIndex: selected.index, matchedLocation: selected.siteName,
       matchedSiteId: site._SiteID || site.UniqueID || '', facing: facingOf(site),
       distanceM: selected.distanceM, confidence: percent, referenceVerified: true,
-      clusterMatches: resolved.clusterMatches || [selected],
-      visibleCount: resolved.clusterMatches?.length || 1,
+      clusterMatches: [selected],
+      visibleCount: 1,
       reasoning: `Reference photos verified before sync: ${resolved.reasoning || selected.siteName}`
     };
   } catch { return unresolved; }

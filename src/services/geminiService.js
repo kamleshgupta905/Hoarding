@@ -329,7 +329,11 @@ export const loadCandidateImageAsBase64 = async (url) => {
     clearTimeout(timeoutId);
     if (!res.ok) return null;
     const arrayBuffer = await res.arrayBuffer();
-    const contentType = res.headers.get('content-type') || 'image/jpeg';
+    // Static hosts often serve .jfif references as application/octet-stream.
+    // Send the actual image MIME to Vision instead of a generic binary MIME.
+    const bytes = new Uint8Array(arrayBuffer);
+    const contentType = bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' :
+      (res.headers.get('content-type') || 'image/jpeg');
     if (typeof Buffer !== 'undefined') {
       const base64 = Buffer.from(arrayBuffer).toString('base64');
       return `data:${contentType};base64,${base64}`;
