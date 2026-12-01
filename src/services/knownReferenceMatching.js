@@ -7,6 +7,25 @@ export function meanPixelDifference(a, b) {
   return total / a.length / 255;
 }
 
+// Preserve geometry while allowing ordinary exposure/contrast changes to the same frame.
+export function frameCorrelation(a, b) {
+  if (!a?.length || a.length !== b?.length || a.length % 4) return -1;
+  let sumA = 0, sumB = 0, count = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (i % 4 === 3) continue;
+    sumA += a[i]; sumB += b[i]; count++;
+  }
+  const meanA = sumA / count, meanB = sumB / count;
+  let varianceA = 0, varianceB = 0, covariance = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (i % 4 === 3) continue;
+    const x = a[i] - meanA, y = b[i] - meanB;
+    varianceA += x * x; varianceB += y * y; covariance += x * y;
+  }
+  if (varianceA / count < 144 || varianceB / count < 144) return -1;
+  return covariance / Math.sqrt(varianceA * varianceB);
+}
+
 function pixels(url) {
   return new Promise(resolve => {
     const img = new Image();
@@ -55,7 +74,9 @@ export async function matchKnownReferencePhoto(image, sites) {
       const sample = await referencePixels(ref.url);
       if (!sample) continue;
       const difference = meanPixelDifference(live, sample);
-      if (difference < .018) results.push({ ...ref, difference });
+      if (difference < .018 || (difference < .15 && frameCorrelation(live, sample) > .995)) {
+        results.push({ ...ref, difference });
+      }
     }
   }));
   if (new Set(results.map(ref => ref.index)).size !== 1) return null;

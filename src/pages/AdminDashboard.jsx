@@ -816,6 +816,8 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                         twinCandidates: Array.isArray(img.twinCandidates) ? img.twinCandidates : null,
                         status: img.status || 'Available',
                         confidence: img.confidence || 0,
+                        referenceVerified: Boolean(img.referenceVerified),
+                        verificationUnavailable: Boolean(img.verificationUnavailable),
                         reasoning: img.reasoning || '',
                         analysis: img.analysis || '',
                         gpsCoord: img.gpsCoord || null,
@@ -2702,7 +2704,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
         // Immediately flag all pending images as loading in the UI
         setDailyImages(prev => prev.map(img => 
-            targetIds.includes(img.id) ? { ...img, aiLoading: true, matchFailed: false } : img
+            targetIds.includes(img.id) ? { ...img, aiLoading: true, matchFailed: false, verificationUnavailable: false } : img
         ));
 
         const processSingleItem = async (itemId) => {
@@ -2811,6 +2813,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                     status: (matchedData?.STATUS || 'Available'),
                     confidence: aiResult.confidence || 0,
                     referenceVerified: Boolean(aiResult.referenceVerified),
+                    verificationUnavailable: Boolean(aiResult.verificationUnavailable),
                     reasoning: aiResult.reasoning || '',
                     analysis: aiResult.analysis || '',
                     gpsCoord: aiResult.gpsCoord || null,

@@ -25,3 +25,11 @@ it.each([null,{score:40,candidate:{}}])('does not auto-sync a guessed fallback w
  const result=await verifyDailyFacing('proof',{site:sites[0],matchedIndex:0,matchedLocation:'Wrong',sl:'196',twinCandidates:sites.map((s,index)=>({index,sl:s.SL,facing:s.Facing}))},sites);
  expect(result.site).toBeNull(); expect(result.matchedIndex).toBe(-1);expect(result.matchedLocation).toBeNull();
 });
+it('keeps a provider outage distinct from evidence of a mismatched site',async()=>{
+ verifyFacingCandidates.mockRejectedValue(new Error('signal aborted'));
+ const sites=[site(166,'Metro Plaza'),site(169,'Metro Plaza')];
+ const result=await verifyDailyFacing('proof',{site:sites[0],matchedIndex:0,twinCandidates:sites.map((s,index)=>({sl:s.SL,index}))},sites);
+ expect(result.verificationUnavailable).toBe(true);
+ expect(result.reasoning).toContain('temporarily unavailable');
+ expect(result.site).toBeNull();expect(result.matchedIndex).toBe(-1);
+});

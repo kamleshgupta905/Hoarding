@@ -65,7 +65,8 @@ export const safeJsonParse = (rawText) => {
 export const callGeminiVision = async (payload) => {
   const endpoint = resolveGeminiEndpoint('/api/gemini/generate');
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000);
+  const timeoutMs = Math.min(60000, Math.max(1000, Number(payload?.timeoutMs) || 30000));
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   let serverError = null;
 
   try {

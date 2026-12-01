@@ -17,3 +17,11 @@ it('matches an archived master without inventing GPS and refuses ambiguous row o
  expect(result.sl).toBe('11');expect(result.gpsCoord).toBeNull();expect(result.referenceVerified).toBe(true);
  expect(await matchKnownReferencePhoto('proof',[...sites,{SL:'12',ReferenceImages:'https://example.com/same.jpg'}])).toBeNull();
 });
+it('allows exposure changes only when detailed frame geometry is nearly identical',async()=>{
+ const {frameCorrelation}=await import('./knownReferenceMatching');
+ const original=new Uint8ClampedArray([20,50,80,255,100,130,160,255,50,120,170,255]);
+ const brighter=new Uint8ClampedArray(original.map((value,index)=>index%4===3?255:value*1.2+10));
+ expect(frameCorrelation(original,brighter)).toBeGreaterThan(.995);
+ expect(frameCorrelation(original,new Uint8ClampedArray([...brighter].reverse()))).toBeLessThan(.995);
+ expect(frameCorrelation(new Uint8ClampedArray(12).fill(128),new Uint8ClampedArray(12).fill(150))).toBe(-1);
+});
