@@ -14,7 +14,7 @@ export async function verifyDailyFacing(image, match, sites) {
   }).filter(Boolean).slice(0, 10);
   const unresolved = {
     ...match, site: null, sl: null, matchedIndex: -1, matchedLocation: null, matchedSiteId: null,
-    clusterMatches: null, confidence: 0, referenceVerified: false,
+    clusterMatches: null, confidence: 0, referenceVerified: false, verificationUnavailable: false,
     reasoning: 'Nearby reference photos could not confirm the exact hoarding. Photo retained without syncing to a guessed site.'
   };
   if (candidates.length < 2) return unresolved;
@@ -36,5 +36,8 @@ export async function verifyDailyFacing(image, match, sites) {
       visibleCount: 1,
       reasoning: `Reference photos verified before sync: ${resolved.reasoning || selected.siteName}`
     };
-  } catch { return unresolved; }
+  } catch {
+    return { ...unresolved, verificationUnavailable: true,
+      reasoning: 'AI verification is temporarily unavailable or timed out. Photo retained; retry when the service is available.' };
+  }
 }

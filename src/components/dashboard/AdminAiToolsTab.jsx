@@ -660,7 +660,9 @@ const AdminAiToolsTab = ({
                                                     if (siteLoc || img.sl) {
                                                         return `${img.sl ? `#${img.sl} · ` : ''}${siteLoc || 'Site'}${facing ? ` (${facing})` : ''}`;
                                                     }
-                                                    return img.aiLoading ? '⏳ Detecting site...' : (img.matchFailed ? '❌ Site Not Matched' : '📸 Image Ready');
+                                                    return img.aiLoading ? '⏳ Detecting site...' :
+                                                        img.verificationUnavailable ? '⚠️ AI unavailable — retry' :
+                                                        (img.matchFailed ? '❌ Site Not Matched' : '📸 Image Ready');
                                                 })()}
                                             </span>
                                         </div>

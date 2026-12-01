@@ -13,6 +13,7 @@ async function compareViews(live, ref, confirm) {
   const liveParts = [{ text: 'IMAGE A: new daily audit' }, { inline_data: { mime_type: live.mimeType, data: live.base64 } }];
   const refParts = [{ text: 'IMAGE B: inventory reference' }, { inline_data: { mime_type: ref.mimeType, data: ref.base64 } }];
   const text = await callGeminiVision({
+    timeoutMs: 60000,
     contents: [{ parts: [
       { text: confirm ? CONFIRM_PROMPT : PAIR_PROMPT },
       ...(confirm ? [...refParts, ...liveParts] : [...liveParts, ...refParts])
