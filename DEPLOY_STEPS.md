@@ -1,5 +1,12 @@
 # 🚀 Deploy Steps — Security Fixes Live Karne Ke Liye
 
+> **Apps Script deployment is now automatic after a backend change reaches `main`.**
+> The `Deploy Apps Script` workflow validates the code, backs up the current project,
+> creates a version and updates the existing web app URL. See
+> [automatic deployment setup and recovery](APPS_SCRIPT_AUTO_DEPLOY.md).
+> The Apps Script editor steps below are only for manual recovery. For this workflow,
+> use `npm run script:setup` for connection; the older `google:connect` flow is not required.
+
 Do kaam karne hain. Dono ke bina fixes active nahi honge.
 
 ---
@@ -42,7 +49,7 @@ aur yahi `npm run script:push` deploy karta hai.
 > *usi* ko prefer karta tha. Root wali duplicate ab **delete** kar di hai aur push script ka
 > fallback bhi hata diya, taaki ye dobara na ho.
 
-### Option A — Manual (sabse aasaan, recommend karta hoon)
+### Option A — Manual recovery
 
 1. Apna Apps Script project kholo: https://script.google.com → apna project
 2. Left sidebar me **`Code.gs`** pe click karo
@@ -62,11 +69,11 @@ aur yahi `npm run script:push` deploy karta hai.
 ```bash
 npm run script:push
 ```
-Ye tabhi chalega jab Google OAuth setup ho (`credentials.json` + `token.json`).
-Abhi wo files repo me nahi hain, isliye pehle:
+Ye safe deploy command Apps Script-only OAuth connection use karti hai. One-time setup:
 ```bash
-npm run google:connect
+npm run script:setup -- "path/to/downloaded-client.json" --github
 ```
+Uske baad backend changes `main` par push/merge karne par GitHub Actions deployment karega.
 
 ---
 

@@ -1,0 +1,70 @@
+name: Deploy Apps Script
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'google_apps_script/**'
+      - 'scripts/apps-script-*.mjs'
+      - '.github/apps-script.json'
+      - '.github/workflows/deploy-apps-script.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-script-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run script:test
+      - run: npm run test:arch
+      - run: npm run build
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+      - name: Skip a superseded commit
+        id: current
+        shell: bash
+        run: |
+          latest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$latest" = "$GITHUB_SHA" ]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped: a newer main commit exists.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Save source, create version, update existing deployment and verify
+        if: steps.current.outputs.deploy == 'true'
+        env:
+          GOOGLE_APPS_SCRIPT_OAUTH: ${{ secrets.GOOGLE_APPS_SCRIPT_OAUTH }}
+          APPS_SCRIPT_BACKUP_KEY: ${{ secrets.APPS_SCRIPT_BACKUP_KEY }}
+        run: node scripts/apps-script-deploy.mjs --deploy
+      - name: Retain encrypted pre-deployment backup
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apps-script-backup-${{ github.run_id }}
+          path: .apps-script-sync/backups/*.encrypted.json
+          if-no-files-found: ignore
+          retention-days: 30
