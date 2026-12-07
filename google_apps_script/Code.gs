@@ -2619,8 +2619,9 @@ function bookStaffPhoto_(data) {
         ['_SiteID'], ['_RowVersion'], ['_UpdatedAt'], ['_DeletedAt'], ['_LastOperationID'],
         ['BookedBy'], ['BookingStart'], ['BookingEnd'], ['BookingSchedule'], ['STATUS'],
         ['ImageURL'], ['Locality Site Location', 'Location', 'Site Name'], ['City'], ['Locality', 'Area'],
-        ['Size', 'Size (Large/Medium/Small)'],
-        ['Media Format (Front Lit / Back Lit / Non Lit)', 'Media Format', 'Media Type', 'Type'],
+        ['Width'], ['Height'], ['Qty', 'Units'], ['Total SQ.ft', 'Area Sq Ft'],
+        ['Media', 'Type of Site (Unipole/Billboard)'],
+        ['Type', 'Media Format (Front Lit / Back Lit / Non Lit)', 'Media Format'],
         ['Facing', 'Traffic View'], ['Avg Monthly Cost (INR)', 'Rental Per Month', 'Price'],
         ['Latitude'], ['Longitude']
       ];
@@ -2637,8 +2638,13 @@ function bookStaffPhoto_(data) {
         master.getRange(1, lastColumn + 1, 1, newHeaders.length).setValues([newHeaders]);
       }
       var locality = String(data.locality || '').trim();
-      var size = String(data.size || '').trim();
+      var width = String(data.width || '').trim();
+      var height = String(data.height || '').trim();
       var media = String(data.media || '').trim();
+      var lighting = String(data.lighting || '').trim();
+      if ([width, height].some(function(value) { return value && (!/^\d+(\.\d{1,2})?$/.test(value) || !(Number(value) > 0) || !isFinite(Number(value))); })) {
+        return res({ success: false, error: 'Enter a valid width and height in feet.' });
+      }
       var facing = String(data.facing || '').trim();
       var rent = String(data.rent || '').trim();
       if (rent && (!/^\d+(\.\d{1,2})?$/.test(rent) || !isFinite(Number(rent)))) {
@@ -2648,8 +2654,11 @@ function bookStaffPhoto_(data) {
         UniqueID: siteId, 'Unique ID': siteId, ID: siteId,
         'Locality Site Location': siteName, Location: siteName, 'Site Name': siteName,
         City: city, Locality: locality, Area: locality,
-        Size: size, 'Size (Large/Medium/Small)': size,
-        'Media Format': media, 'Media Format (Front Lit / Back Lit / Non Lit)': media, 'Media Type': media, Type: media,
+        Width: width ? Number(width) : '', Height: height ? Number(height) : '', Qty: 1, Units: 1,
+        'Total SQ.ft': width && height ? Math.round(Number(width) * Number(height) * 100) / 100 : '',
+        'Area Sq Ft': width && height ? Math.round(Number(width) * Number(height) * 100) / 100 : '',
+        Media: media, 'Type of Site (Unipole/Billboard)': media,
+        'Media Format': lighting, 'Media Format (Front Lit / Back Lit / Non Lit)': lighting, Type: lighting,
         Facing: facing, 'Traffic View': facing,
         'Avg Monthly Cost (INR)': rent, 'Rental Per Month': rent, Price: rent,
         'Lat-Long': latitude + ', ' + longitude, 'Lat Long (Concatenated)': latitude + ', ' + longitude,

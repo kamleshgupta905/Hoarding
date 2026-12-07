@@ -426,10 +426,10 @@ const StaffUpload = () => {
     const [uploadedCount, setUploadedCount] = React.useState(getStoredUploadedCount);
     const [lastGps, setLastGps] = React.useState(null);
     const lastGpsRef = React.useRef(null);
-    const rememberGps = gps => {
+    const rememberGps = React.useCallback(gps => {
         lastGpsRef.current = gps;
         setLastGps(gps);
-    };
+    }, []);
     const [cameraSettings, setCameraSettings] = React.useState(getCachedStaffCameraSettings);
     const cameraSettingsRef = React.useRef(cameraSettings);
     const [settingsReady, setSettingsReady] = React.useState(() => !navigator.onLine);
@@ -712,7 +712,7 @@ const StaffUpload = () => {
     }, []);
 
     // 📍 Prompt and Enable GPS
-    const handleEnableLocation = async () => {
+    const handleEnableLocation = React.useCallback(async () => {
         unlockAudio();
         setIsGpsLoading(true);
         try {
@@ -730,7 +730,7 @@ const StaffUpload = () => {
         } finally {
             setIsGpsLoading(false);
         }
-    };
+    }, [rememberGps]);
 
     // 📢 RECURRING OFFLINE AI VOICE ALERTS (Clean spoken Hindi, no beeps)
     React.useEffect(() => {
@@ -846,7 +846,7 @@ const StaffUpload = () => {
                 } catch {}
             }
         };
-    }, [flushQueue, refreshPendingCount, startCamera, isDesktop, overrideDesktop, settingsReady, cameraSettings.active]);
+    }, [flushQueue, refreshPendingCount, startCamera, isDesktop, overrideDesktop, settingsReady, cameraSettings.active, handleEnableLocation, rememberGps]);
 
     React.useEffect(() => {
         if (settingsReady && cameraSettings.active && cameraSettings.photoMode) flushQueue();
@@ -888,7 +888,7 @@ const StaffUpload = () => {
             setIsGpsLoading(false);
             if (isRecentGpsFix(lastGpsRef.current)) currentGps = lastGpsRef.current;
             if (hasGpsFix(freshGps)) {
-                if (!hasRecentFix || freshGps.accuracy <= currentGps.accuracy) {
+                if (!isRecentGpsFix(currentGps) || freshGps.accuracy <= currentGps.accuracy) {
                     currentGps = freshGps;
                     rememberGps(freshGps);
                 }

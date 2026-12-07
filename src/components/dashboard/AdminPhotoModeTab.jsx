@@ -8,8 +8,10 @@ const siteFields = [
     ['siteName', 'Site name', true],
     ['city', 'City', true],
     ['locality', 'Area / locality'],
-    ['size', 'Size'],
-    ['media', 'Media format'],
+    ['width', 'Width (ft)', false, 'number'],
+    ['height', 'Height (ft)', false, 'number'],
+    ['media', 'Site type'],
+    ['lighting', 'Lighting'],
     ['facing', 'Facing'],
     ['rent', 'Monthly rent (₹)', false, 'number'],
 ];
@@ -55,8 +57,8 @@ function BookingForm({ upload, onClose, onBooked }) {
         <label key={name}>
             {label}
             <input name={name} type={type} required={required} maxLength={type === 'text' ? 150 : undefined}
-                min={name === 'end' ? start || undefined : name === 'rent' ? '0' : undefined}
-                step={name === 'rent' ? '0.01' : undefined}
+                min={name === 'end' ? start || undefined : type === 'number' ? (name === 'rent' ? '0' : '0.01') : undefined}
+                step={type === 'number' ? '0.01' : undefined}
                 onChange={name === 'start' ? event => setStart(event.target.value) : undefined} />
         </label>
     );
