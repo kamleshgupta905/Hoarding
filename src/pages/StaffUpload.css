@@ -10,6 +10,7 @@
 }
 
 .camera-viewfinder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.camera-viewfinder-crop { object-fit: cover; }
 .camera-unavailable, .camera-rotate {
     display: flex;
     flex-direction: column;

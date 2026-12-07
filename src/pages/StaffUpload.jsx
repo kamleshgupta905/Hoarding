@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Check, MapPin, RotateCw, Smartphone } from 'lucide-react';
 import { fetchHoardings, uploadStaffPhoto } from '../services/dataService';
 import { ensureUprightBlob } from '../core/imageOrientation';
+import { createOperationId } from '../core/hoardingSchema';
 import { hasGpsFix, stampStaffGpsPhoto } from '../core/staffGpsStamp';
 import { getCachedStaffCameraSettings, getStaffCameraSettings, STAFF_CAMERA_REFRESH_MS, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
 import { blobToDataUrl, countPendingStaffPhotos, enqueueStaffPhoto, getPendingStaffPhotos, migrateLegacyStaffQueue, removePendingStaffPhoto, retryStaffPhotoUpload } from '../services/staffQueue';
@@ -36,15 +37,20 @@ function nearestSite(gps, sites) {
     return nearest;
 }
 
+const hasVideoFrame = video => video?.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+
 function snapshot(video) {
-    if (!video || video.videoWidth <= video.videoHeight || !video.videoHeight) {
-        throw new Error('Camera landscape hone dein, phir dobara photo lein.');
-    }
-    const scale = Math.min(1, MAX_IMAGE_WIDTH / video.videoWidth);
+    const width = video.videoWidth;
+    // Some WebViews still expose a tall video frame with the phone held sideways.
+    const cropHeight = width <= video.videoHeight
+        ? Math.round(width / Math.max(4 / 3, video.clientWidth / Math.max(1, video.clientHeight)))
+        : video.videoHeight;
+    const scale = Math.min(1, MAX_IMAGE_WIDTH / width);
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(video.videoWidth * scale);
-    canvas.height = Math.round(video.videoHeight * scale);
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(cropHeight * scale);
+    canvas.getContext('2d').drawImage(video, 0, Math.floor((video.videoHeight - cropHeight) / 2),
+        width, cropHeight, 0, 0, canvas.width, canvas.height);
     return new Promise((resolve, reject) => canvas.toBlob(
         blob => blob ? resolve(blob) : reject(new Error('Photo save nahi hui. Dobara try karein.')), 'image/jpeg', 0.8,
     ));
@@ -52,11 +58,27 @@ function snapshot(video) {
 
 async function normalizeNativePhoto(file) {
     const blob = await ensureUprightBlob(file, MAX_IMAGE_WIDTH, 0.82);
-    const image = await createImageBitmap(blob);
-    const landscape = image.width > image.height;
-    image.close();
-    if (!landscape) throw new Error(ROTATE_MESSAGE);
-    return blob;
+    const url = URL.createObjectURL(blob);
+    try {
+        const image = new Image();
+        await new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = () => reject(new Error('Photo open nahi hui. Dobara lein.'));
+            image.src = url;
+        });
+        if (image.naturalWidth <= image.naturalHeight) throw new Error(ROTATE_MESSAGE);
+        return blob;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+function getPosition(provider, enableHighAccuracy) {
+    return new Promise(resolve => provider.getCurrentPosition(
+        position => resolve(gpsFix(position)),
+        () => resolve(null),
+        { enableHighAccuracy, timeout: enableHighAccuracy ? 4500 : 3500, maximumAge: 10000 },
+    ));
 }
 
 function useStaffSync(settings, online) {
@@ -129,7 +151,7 @@ function useStaffSync(settings, online) {
 
     const save = async item => {
         await enqueueStaffPhoto(item);
-        setPending(await countPendingStaffPhotos());
+        countPendingStaffPhotos().then(setPending).catch(() => setFailed(true));
         sync();
     };
     return { pending, syncing, failed, save, sync };
@@ -142,7 +164,7 @@ export default function StaffUpload() {
     const [settingsReady, setSettingsReady] = useState(() => !navigator.onLine);
     const [gps, setGps] = useState(null);
     const [gpsError, setGpsError] = useState(false);
-    const [ready, setReady] = useState(false);
+    const [portraitFrame, setPortraitFrame] = useState(false);
     const [cameraError, setCameraError] = useState(false);
     const [notice, setNotice] = useState('');
     const [preview, setPreview] = useState(null);
@@ -150,6 +172,7 @@ export default function StaffUpload() {
     const [flash, setFlash] = useState(0);
     const settingsRef = useRef(settings);
     const gpsRef = useRef(null);
+    const gpsRequest = useRef(null);
     const sites = useRef(null);
     const video = useRef(null);
     const nativeCamera = useRef(null);
@@ -224,19 +247,29 @@ export default function StaffUpload() {
     }, [desktop, settingsReady, settings.active, settings.photoMode, sync]);
 
     const requestGps = useCallback(() => {
+        if (gpsRequest.current) return gpsRequest.current;
         const provider = navigator.geolocation;
         if (!provider) {
             setGpsError(true);
-            return;
+            return Promise.resolve(null);
         }
-        provider.getCurrentPosition(position => {
-            const fix = gpsFix(position);
-            gpsRef.current = fix;
-            setGps(fix);
-            setGpsError(false);
-        }, () => {
-            if (!recentGps(gpsRef.current)) setGpsError(true);
-        }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 10000 });
+        const request = getPosition(provider, true)
+            .then(fix => hasGpsFix(fix) ? fix : getPosition(provider, false))
+            .catch(() => null)
+            .then(fix => {
+                if (hasGpsFix(fix)) {
+                    gpsRef.current = fix;
+                    setGps(fix);
+                    setGpsError(false);
+                    return fix;
+                }
+                if (recentGps(gpsRef.current)) return gpsRef.current;
+                setGpsError(true);
+                return null;
+            })
+            .finally(() => { gpsRequest.current = null; });
+        gpsRequest.current = request;
+        return request;
     }, []);
 
     useEffect(() => {
@@ -245,10 +278,13 @@ export default function StaffUpload() {
         const timer = window.setInterval(() => {
             if (!document.hidden) requestGps();
         }, 10000);
-        window.addEventListener('focus', requestGps);
+        const refreshVisible = () => { if (!document.hidden) requestGps(); };
+        window.addEventListener('focus', refreshVisible);
+        document.addEventListener('visibilitychange', refreshVisible);
         return () => {
             window.clearInterval(timer);
-            window.removeEventListener('focus', requestGps);
+            window.removeEventListener('focus', refreshVisible);
+            document.removeEventListener('visibilitychange', refreshVisible);
         };
     }, [cameraEnabled, requestGps]);
 
@@ -258,10 +294,18 @@ export default function StaffUpload() {
         const request = {};
         opening.current = request;
         try {
-            const next = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-                audio: false,
-            });
+            const media = navigator.mediaDevices;
+            if (!media?.getUserMedia) throw new Error('Live camera unavailable.');
+            let next;
+            try {
+                next = await media.getUserMedia({
+                    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+                    audio: false,
+                });
+            } catch (error) {
+                if (!['OverconstrainedError', 'NotReadableError', 'NotFoundError'].includes(error.name)) throw error;
+                next = await media.getUserMedia({ video: true, audio: false });
+            }
             if (opening.current !== request || !video.current || !settingsRef.current.active) {
                 next.getTracks().forEach(track => track.stop());
                 return;
@@ -284,7 +328,7 @@ export default function StaffUpload() {
             opening.current = null;
             stream.current?.getTracks().forEach(track => track.stop());
             stream.current = null;
-            setReady(false);
+            setPortraitFrame(false);
         };
     }, [cameraEnabled, openCamera]);
 
@@ -302,40 +346,41 @@ export default function StaffUpload() {
 
     const capture = async file => {
         if (!settingsRef.current.active || captureLock.current) return;
-        if (needsRotation()) {
+        if (!file && needsRotation()) {
             showNotice(ROTATE_MESSAGE);
             return;
         }
-        const fix = gpsRef.current;
-        if (!recentGps(fix)) {
-            requestGps();
-            showNotice(gpsError ? GPS_MESSAGE : 'GPS milte hi photo lein.');
-            return;
-        }
-        const current = settingsRef.current;
-        const nearest = current.photoMode ? null : nearestSite(fix, sites.current || []);
-        const withinRange = nearest && nearest.distance <= STAFF_CAPTURE_RADIUS_METERS;
-        if (current.limitEnabled && !current.photoMode && !withinRange) {
-            showNotice(sites.current ? 'Registered site ke 300 m ke andar jaakar photo lein.' : 'Site list load ho rahi hai. Phir se try karein.');
-            return;
-        }
-        if (!file && cameraError) {
+        if (!file && !hasVideoFrame(video.current)) {
             nativeCamera.current?.click();
             return;
         }
-        if (!file && !ready) return;
-
         captureLock.current = true;
         setTaking(true);
         const capturedAt = new Date(file?.lastModified || Date.now()).toISOString();
-        const site = withinRange ? nearest.site : null;
-        const distance = nearest ? (site ? 'Site distance ' : 'Nearest site ') + Math.round(nearest.distance) + ' m' : '';
-        const matchedSite = site?.Location || site?.['Location '] || site?.['Locality Site Location'] || '';
-        const siteFacing = site?.Facing || site?.['Traffic View'] || '';
         try {
-            const blob = await (file ? normalizeNativePhoto(file) : snapshot(video.current));
+            // Save the frame from this tap while GPS obtains a fix in parallel.
+            const [blob, fix] = await Promise.all([
+                file ? normalizeNativePhoto(file) : snapshot(video.current),
+                recentGps(gpsRef.current) ? gpsRef.current : requestGps(),
+            ]);
+            if (!recentGps(fix)) {
+                showNotice(GPS_MESSAGE);
+                return;
+            }
+            const current = settingsRef.current;
+            if (!current.active) return;
+            const nearest = current.photoMode ? null : nearestSite(fix, sites.current || []);
+            const withinRange = nearest && nearest.distance <= STAFF_CAPTURE_RADIUS_METERS;
+            if (current.limitEnabled && !current.photoMode && !withinRange) {
+                showNotice(sites.current ? 'Registered site ke 300 m ke andar jaakar photo lein.' : 'Site list load ho rahi hai. Phir se try karein.');
+                return;
+            }
+            const site = withinRange ? nearest.site : null;
+            const distance = nearest ? (site ? 'Site distance ' : 'Nearest site ') + Math.round(nearest.distance) + ' m' : '';
+            const matchedSite = site?.Location || site?.['Location '] || site?.['Locality Site Location'] || '';
+            const siteFacing = site?.Facing || site?.['Traffic View'] || '';
             const item = {
-                id: crypto.randomUUID(), blob, capturedAt, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy,
+                id: createOperationId(), blob, capturedAt, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy,
                 captureMode: current.photoMode ? 'photo' : 'review',
                 aiDecision: current.photoMode ? 'PHOTO_MODE' : withinRange ? 'STAFF_GPS_REVIEW' : 'STAFF_OUTSIDE_300M_REVIEW',
                 distance, matchedSite, siteFacing,
@@ -372,7 +417,10 @@ export default function StaffUpload() {
     const gpsReady = recentGps(gps);
     return (
         <main className="staff-camera-shell" aria-label="Staff Camera">
-            <video ref={video} className="camera-viewfinder" playsInline muted autoPlay onPlaying={() => setReady(true)} />
+            <video ref={video} className={'camera-viewfinder' + (portraitFrame ? ' camera-viewfinder-crop' : '')}
+                playsInline muted autoPlay onResize={({ currentTarget }) => {
+                    setPortraitFrame(currentTarget.videoWidth <= currentTarget.videoHeight);
+                }} />
             <input ref={nativeCamera} type="file" hidden accept="image/*" capture="environment" onChange={event => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
@@ -400,13 +448,13 @@ export default function StaffUpload() {
                         )}
                     </div>
                     {cameraError && <div className="camera-access">
-                        <p>Camera permission allow karein.</p>
-                        <button type="button" onClick={openCamera}>Retry camera</button>
+                        <p>Live camera kholne ke liye camera permission allow karein. Shutter se phone camera bhi khol sakte hain.</p>
+                        <button type="button" onClick={openCamera}>Retry live camera</button>
                     </div>}
                     <div className="camera-controls">
                         {preview ? <img src={preview} alt="Latest capture" /> : <span className="camera-thumb-empty" />}
                         <button type="button" className="staff-shutter" aria-label="Capture site photo"
-                            onClick={() => capture()} disabled={taking || (!ready && !cameraError)}>
+                            onClick={() => capture()} disabled={taking}>
                             <span />
                         </button>
                         {preview && !pending ? <Check className="camera-synced" aria-label="Photos synced" size={22} /> : <span />}

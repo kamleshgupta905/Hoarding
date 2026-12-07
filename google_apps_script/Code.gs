@@ -28,7 +28,9 @@ var CONFIG = {
   STAFF_CAMERA_ACTIVE_PROPERTY: 'ADH_STAFF_CAMERA_ACTIVE',
   STAFF_PHOTO_MODE_PROPERTY: 'ADH_STAFF_PHOTO_MODE',
   STAFF_CAMERA_RANGE_PROPERTY: 'ADH_STAFF_CAMERA_REQUIRE_300M',
-  SESSION_TTL_SECONDS: 21600,
+  SESSION_TTL_SECONDS: 30 * 24 * 60 * 60,
+  ADMIN_SESSION_PREFIX: 'ADH_ADMIN_SESSION_',
+  ADMIN_SESSION_RENEWAL_MS: 7 * 24 * 60 * 60 * 1000,
   CHANGE_VERSION_PROPERTY: 'ADH_CHANGE_VERSION'
 };
 
@@ -132,6 +134,7 @@ function doPost(e) {
 
     if (p.action === 'login') return requestAdminLogin_(p);
     if (p.action === 'refreshSession') return refreshAdminSession_(p);
+    if (p.action === 'logoutSession') return logoutAdminSession_(p);
     if (p.action === 'changeAdminPassword') return changeAdminPassword_(p);
     if (p.action === 'setGroqFallbackKey') return setGroqFallbackKey_(p);
     if (p.action === 'setStaffCameraRange') {
@@ -459,7 +462,8 @@ function setAdminCredentials(adminId, password) {
   properties.setProperties({
     ADH_ADMIN_ID: adminId,
     ADH_ADMIN_SALT: salt,
-    ADH_ADMIN_HASH: hashPassword_(password, salt)
+    ADH_ADMIN_HASH: hashPassword_(password, salt),
+    ADH_ADMIN_CREDENTIALS_CHANGED_AT: String(Date.now())
   }, false);
   if (!properties.getProperty('ADH_STAFF_TOKEN')) {
     properties.setProperty('ADH_STAFF_TOKEN', Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''));
@@ -554,7 +558,8 @@ function requestAdminLogin_(data) {
     var passwordHash = hashPassword_(String(data.password || ''), salt);
     if (constantTimeEquals_(String(data.adminId || '').trim().toLowerCase(), adminId.toLowerCase()) && constantTimeEquals_(passwordHash, expectedHash)) {
       var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
-      CacheService.getScriptCache().put('session:' + token, JSON.stringify({ adminId: adminId, createdAt: new Date().toISOString() }), CONFIG.SESSION_TTL_SECONDS);
+      pruneAdminSessions_(properties);
+      writeAdminSession_(properties, adminSessionKey_(token), salt);
       result = { success: true, status: 'AUTHENTICATED', sessionToken: token, adminId: adminId, expiresIn: CONFIG.SESSION_TTL_SECONDS };
     }
   }
@@ -569,24 +574,90 @@ function getLoginStatus_(requestId) {
   return res(JSON.parse(cached));
 }
 
-/**
- * Validates an admin session token against the server-side session cache.
- * A token is only valid if requestAdminLogin_ issued it (after a successful
- * password check) and it has not yet expired.
- */
+function adminSessionKey_(token) {
+  if (!/^[a-f0-9]{64}$/i.test(token)) return '';
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token, Utilities.Charset.UTF_8);
+  return CONFIG.ADMIN_SESSION_PREFIX + bytesToHex_(digest);
+}
+
+function writeAdminSession_(properties, key, salt) {
+  properties.setProperty(key, JSON.stringify({
+    salt: salt,
+    expiresAt: Date.now() + CONFIG.SESSION_TTL_SECONDS * 1000
+  }));
+}
+
+function parseAdminSession_(raw) {
+  try { return JSON.parse(raw); } catch (err) { return null; }
+}
+
+function pruneAdminSessions_(properties) {
+  var all = properties.getProperties();
+  Object.keys(all).filter(function(key) {
+    return key.indexOf(CONFIG.ADMIN_SESSION_PREFIX) === 0;
+  }).forEach(function(key) {
+    var session = parseAdminSession_(all[key]);
+    if (!session || session.expiresAt <= Date.now()) properties.deleteProperty(key);
+  });
+}
+
+function readAdminSession_(token, properties) {
+  if (!token || token.length > 128) return null;
+  var key = adminSessionKey_(token);
+  var salt = properties.getProperty('ADH_ADMIN_SALT');
+  var raw = key && properties.getProperty(key);
+  if (raw) {
+    var session = parseAdminSession_(raw);
+    return session && session.expiresAt > Date.now() && session.salt === salt
+      ? { key: key, salt: salt, expiresAt: session.expiresAt }
+      : null;
+  }
+
+  // A still-valid token issued before persistent sessions can be renewed once.
+  var old = CacheService.getScriptCache().get('session:' + token);
+  if (!old) return null;
+  var changedAt = Number(properties.getProperty('ADH_ADMIN_CREDENTIALS_CHANGED_AT') || 0);
+  if (changedAt && !(Date.parse((parseAdminSession_(old) || {}).createdAt) >= changedAt)) return null;
+  return { key: key, salt: salt, expiresAt: 0 };
+}
+
 function isValidAdminSession_(token) {
-  if (!token) return false;
-  var str = String(token).trim();
-  return !!CacheService.getScriptCache().get('session:' + str);
+  return !!readAdminSession_(String(token || '').trim(), PropertiesService.getScriptProperties());
 }
 
 function refreshAdminSession_(data) {
-  var token = String(data.sessionToken || '');
-  var cache = CacheService.getScriptCache();
-  var current = cache.get('session:' + token);
-  if (!current) return res({ success: false, error: 'Session expired.' });
-  cache.put('session:' + token, current, CONFIG.SESSION_TTL_SECONDS);
-  return res({ success: true, expiresIn: CONFIG.SESSION_TTL_SECONDS });
+  var token = String(data.sessionToken || '').trim();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var properties = PropertiesService.getScriptProperties();
+    var session = readAdminSession_(token, properties);
+    if (!session || !session.key || !session.salt) return res({ success: false, code: 'SESSION_EXPIRED', error: 'Session expired.' });
+    var remaining = session.expiresAt - Date.now();
+    if (remaining <= CONFIG.ADMIN_SESSION_RENEWAL_MS) {
+      writeAdminSession_(properties, session.key, session.salt);
+      CacheService.getScriptCache().remove('session:' + token);
+      remaining = CONFIG.SESSION_TTL_SECONDS * 1000;
+    }
+    return res({ success: true, expiresIn: Math.ceil(remaining / 1000) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function logoutAdminSession_(data) {
+  var token = String(data.sessionToken || '').trim();
+  var key = adminSessionKey_(token);
+  if (!key) return res({ success: true });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    CacheService.getScriptCache().remove('session:' + token);
+    PropertiesService.getScriptProperties().deleteProperty(key);
+    return res({ success: true });
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**

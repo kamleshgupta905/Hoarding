@@ -29,7 +29,7 @@ import StarredMapModal from '../components/StarredMapModal';
 import SlotEditModal from '../components/SlotEditModal';
 import ShiftSlotModal from '../components/ShiftSlotModal';
 import { appConfirm, appToast } from '../components/ToastContext';
-import { clearAdminSession, getAdminSession, getStaffUploadLink, postDirect } from '../services/secureApi';
+import { getAdminSession, getStaffUploadLink, logoutAdmin, postDirect } from '../services/secureApi';
 import { isInternalHeader } from '../core/hoardingSchema';
 import { blobToDataUrl, prepareImageOrientation } from '../core/imageOrientation';
 import { parsePptx, releasePptxPreviews, blobToBase64 } from '../core/pptxEngine';
@@ -1618,7 +1618,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     }, [fileProcessing]);
 
     const handleLogout = () => {
-        clearAdminSession();
+        logoutAdmin();
         navigate('/admin/login');
     };
 
@@ -6194,12 +6194,17 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
     return (
         <div className={`admin-dashboard ${isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
-            <ImageLightbox
-                imageUrl={previewHoarding ? getImageUrl(previewHoarding) : ''}
-                alt={previewHoarding?.["Location "]}
-                onClose={() => setPreviewHoarding(null)}
-                onDownload={previewHoarding ? () => downloadHoardingImage(previewHoarding) : null}
-            />
+            {previewHoarding && (
+                <ImageLightbox
+                    imageUrl={getImageUrl({
+                        ...previewHoarding,
+                        ImageURL: previewHoarding.ImageURL || previewHoarding.previewUrl
+                    })}
+                    alt={previewHoarding['Location '] || previewHoarding.Location || previewHoarding.City || 'Photo preview'}
+                    onClose={() => setPreviewHoarding(null)}
+                    onDownload={() => downloadHoardingImage(previewHoarding)}
+                />
+            )}
             {isLoading && (
                 <div className="loading-overlay">
                     <div className="loading-card">
@@ -8566,16 +8571,6 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                     selectedPinpointUpload={selectedPinpointUpload}
                     onClose={() => setSelectedPinpointUpload(null)}
                 />
-
-                {/* 🖼️ High-Res Image Preview Lightbox with 90° Rotate Straighten */}
-                {previewHoarding && (
-                    <ImageLightbox 
-                        imageUrl={previewHoarding.ImageURL || previewHoarding.previewUrl || getImageUrl(previewHoarding)}
-                        alt={previewHoarding["Location "] || previewHoarding.City || 'Photo preview'}
-                        onClose={() => setPreviewHoarding(null)}
-                        onDownload={() => downloadHoardingImage(previewHoarding)}
-                    />
-                )}
 
                 {/* 📅 Quick Booking Modal (Centered Fixed Overlay) */}
                 <AdminQuickBookingModal

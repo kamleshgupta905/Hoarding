@@ -437,8 +437,8 @@ ipcMain.handle('post-apps-script', async (event, { url, payload, timeoutMs = 600
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        const isStaffAdminAction = ['setStaffCameraSettings', 'bookStaffPhoto'].includes(payload?.action);
-        const request = isStaffAdminAction ? net.fetch.bind(net) : fetch;
+        const usesNativeTransport = ['setStaffCameraSettings', 'bookStaffPhoto', 'refreshSession', 'logoutSession'].includes(payload?.action);
+        const request = usesNativeTransport ? net.fetch.bind(net) : fetch;
         const response = await request(targetUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain' },

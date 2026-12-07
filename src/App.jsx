@@ -8,7 +8,7 @@ import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import AdminLogin from './pages/AdminLogin';
 import AppAutoUpdater from './components/AppAutoUpdater';
-import { getAdminSession, getChangeVersion } from './services/secureApi';
+import { ADMIN_SESSION_CHANGED, getAdminSession, getChangeVersion, refreshAdminSession } from './services/secureApi';
 import { fetchHoardings, normalizeHoarding, isPendingSiteEdit, getLocalBookings, getLocalSchedules, getSiteBookingKeys, getLocalHistory, resolveSiteLiveStatus, pruneLocalHistory, pruneLocalAddedSites, getDeletedSites, getLocalSiteEdits, pruneLocalSiteEdits } from './services/dataService';
 import { initRealtimeSyncSubscription, getCachedRealtimeServerState } from './services/firebaseService';
 
@@ -108,11 +108,30 @@ function PageLoader() {
 }
 
 const ProtectedAdminRoute = ({ children }) => {
-  const session = getAdminSession();
-  if (!session) {
-    return <Navigate to="/admin/login" replace />;
-  }
-  return children;
+  const [session, setSession] = useState(getAdminSession);
+  useEffect(() => {
+    let lastCheck = 0;
+    const check = () => {
+      if (!navigator.onLine || document.hidden || !getAdminSession() || Date.now() - lastCheck < 60000) return;
+      lastCheck = Date.now();
+      refreshAdminSession();
+    };
+    const updateSession = () => setSession(getAdminSession());
+    check();
+    const timer = window.setInterval(check, 60 * 60 * 1000);
+    window.addEventListener(ADMIN_SESSION_CHANGED, updateSession);
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener(ADMIN_SESSION_CHANGED, updateSession);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
+  return session ? children : <Navigate to="/admin/login" replace />;
 };
 
 function AppContent({ hoardings, setHoardings }) {
