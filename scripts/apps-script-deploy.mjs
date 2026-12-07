@@ -56,8 +56,8 @@ export async function refreshAccess(credentials, fetcher = fetch) {
 export function googleApi(scriptId, accessToken, fetcher = fetch) {
   return async (suffix, method = 'GET', body) => {
     const response = await fetcher('https://script.googleapis.com/v1/projects/' + encodeURIComponent(scriptId) + suffix, {
-      method, signal: AbortSignal.timeout(60000),
-      headers: {Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json'},
+      method, signal: AbortSignal.timeout(60000), cache: 'no-store',
+      headers: {Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json', 'Cache-Control': 'no-cache, no-store', Pragma: 'no-cache'},
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     });
     const data = await response.json();
@@ -108,7 +108,10 @@ export async function deploy({config, managed, api, backup, health, revision = '
   const managedKeys = new Set(managed.map(f => f.name + ':' + f.type));
   const unmanaged = list => list.filter(f => !managedKeys.has(f.name + ':' + f.type));
   if (fingerprint(unmanaged(original.files)) !== fingerprint(unmanaged(live.files))) throw new Error('Unmanaged editor files differ from the live version. Resolve those pending edits before deploying.');
-  if (fingerprint(live.files) === after && before === after) return {status: 'unchanged', version: previous.deploymentConfig.versionNumber, url};
+  if (fingerprint(live.files) === after && before === after) {
+    await health(url);
+    return {status: 'unchanged', version: previous.deploymentConfig.versionNumber, url};
+  }
   if (!apply) return {status: 'validated', previousVersion: previous.deploymentConfig.versionNumber, url};
   await backup({createdAt: new Date().toISOString(), revision, config, files: cleanFiles(original.files), deployment: previous});
   // Recheck immediately before mutation to avoid replacing edits made during validation.
