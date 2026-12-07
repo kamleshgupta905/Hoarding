@@ -61,7 +61,7 @@
 .admin-camera-switch[aria-checked="true"] .admin-camera-switch-track { background: #0f766e; }
 .admin-camera-switch[aria-checked="true"] .admin-camera-switch-track::after { transform: translateX(18px); }
 
-.admin-photo-mode { padding: 4px 0 28px; }
+.admin-photo-mode { padding: clamp(18px, 2.6vw, 32px) clamp(16px, 3vw, 38px) 32px; }
 .admin-photo-heading, .admin-photo-dialog header {
     display: flex;
     align-items: center;

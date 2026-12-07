@@ -4,6 +4,7 @@ export const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwmtW7Y7
 
 const SESSION_KEY = 'adh_admin_session';
 const ADMIN_ID_KEY = 'adh_admin_id';
+export const ADMIN_SESSION_CHANGED = 'admin:session-changed';
 const POLL_DELAY_MS = 700;
 
 const sleep = (duration) => new Promise((resolve) => setTimeout(resolve, duration));
@@ -29,8 +30,8 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 60000) => {
  * since anyone could set it from the browser console to fake a session.
  */
 export const getAdminSession = () =>
-  (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(SESSION_KEY) : '') ||
   (typeof localStorage !== 'undefined' ? localStorage.getItem(SESSION_KEY) : '') ||
+  (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(SESSION_KEY) : '') ||
   '';
 export const getAuthenticatedAdminId = () => (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(ADMIN_ID_KEY) : '') || (typeof localStorage !== 'undefined' ? localStorage.getItem(ADMIN_ID_KEY) : '') || 'admin';
 
@@ -44,6 +45,7 @@ export const clearAdminSession = () => {
     localStorage.removeItem(ADMIN_ID_KEY);
     localStorage.removeItem('isAdminAuthenticated');
   }
+  if (typeof window !== 'undefined') window.dispatchEvent?.(new Event(ADMIN_SESSION_CHANGED));
 };
 
 export const getJson = async (params, timeoutMs = 60000) => {
@@ -144,16 +146,21 @@ export const refreshAdminSession = async () => {
   const sessionToken = getAdminSession();
   if (!sessionToken) return false;
   try {
-    const result = await getJson({ action: 'refreshSession', sessionToken }, 30000);
-    if (!result.success) {
-      clearAdminSession();
+    const result = await postDirect({ action: 'refreshSession', sessionToken }, 15000);
+    if (result?.code === 'SESSION_EXPIRED' || result?.error === 'Session expired.') {
+      if (getAdminSession() === sessionToken) clearAdminSession();
       return false;
     }
-    return true;
-  } catch (err) {
-    // Network error = session validity unverified = treat as expired
+    return result?.success === true;
+  } catch {
     return false;
   }
+};
+
+export const logoutAdmin = async () => {
+  const sessionToken = getAdminSession();
+  clearAdminSession();
+  if (sessionToken) await postDirect({ action: 'logoutSession', sessionToken }, 10000).catch(() => {});
 };
 
 export const getSyncHealth = () => getJson({ action: 'syncHealth' });
@@ -172,7 +179,7 @@ export const pullAdminChanges = async (since = -1) => {
   if (!sessionToken) throw new Error('Admin session required.');
   const result = await getJson({ action: 'pullChanges', since, sessionToken }, 60000);
   if (!result.success) {
-    if (/auth|session/i.test(result.error || '')) clearAdminSession();
+    if (getAdminSession() === sessionToken && /auth|session/i.test(result.error || '')) clearAdminSession();
     throw new Error(result.error || 'Could not pull changes.');
   }
   return result;
