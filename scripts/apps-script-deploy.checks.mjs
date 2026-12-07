@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {authUrl, receiveCode, SCOPES} from './apps-script-setup.mjs';
-import {deploy, encryptBackup, fingerprint, healthCheck, mergeFiles, refreshAccess} from './apps-script-deploy.mjs';
+import {confirmDeployment, deploy, encryptBackup, fingerprint, googleApi, healthCheck, mergeFiles, refreshAccess} from './apps-script-deploy.mjs';
 
 const config = {scriptId: 'project', deploymentId: 'existing'};
 const code = source => ({name: 'Code', type: 'SERVER_JS', source});
@@ -71,6 +71,12 @@ test('default validation makes no writes and needs no backup', async () => {
 test('identical editor and live code do not consume a new version', async () => {
   const f = fixture();
   assert.equal((await f.run({managed: [code('old')]})).status, 'unchanged');
+  assert.equal(f.writes.length, 0);
+});
+
+test('unchanged deployment still requires a healthy live endpoint', async () => {
+  const f = fixture({healthFails: true});
+  await assert.rejects(f.run({managed: [code('old')]}), /Health failed/);
   assert.equal(f.writes.length, 0);
 });
 
@@ -162,4 +168,27 @@ test('OAuth callback rejects invalid state before accepting the code', async () 
 
 test('refresh failures do not expose credentials or raw Google responses', async () => {
   await assert.rejects(refreshAccess({client_id: 'private', client_secret: 'private', refresh_token: 'private'}, async () => ({ok: false, status: 400, json: async () => ({error: 'invalid_grant', error_description: 'private'})})), error => error.message.includes('invalid_grant') && !error.message.includes('private'));
+});
+
+test('deployment verification waits for stale Google metadata to converge', async () => {
+  let reads = 0;
+  const actual = await confirmDeployment(async () => ({deploymentConfig: {versionNumber: ++reads < 3 ? 153 : 160}}), config, 160, async () => {});
+  assert.equal(reads, 3);
+  assert.equal(actual.deploymentConfig.versionNumber, 160);
+});
+
+test('deployment verification fails with expected and actual versions after bounded retries', async () => {
+  let reads = 0;
+  await assert.rejects(confirmDeployment(async () => {reads++; return {deploymentConfig: {versionNumber: 153}};}, config, 160, async () => {}), /expected 160, received 153/);
+  assert.equal(reads, 8);
+});
+
+test('Google metadata requests explicitly bypass HTTP caches', async () => {
+  const api = googleApi('project', 'secret', async (_url, options) => {
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.headers['Cache-Control'], 'no-cache, no-store');
+    assert.equal(options.headers.Pragma, 'no-cache');
+    return {ok: true, json: async () => ({deploymentConfig: {versionNumber: 161}})};
+  });
+  assert.equal((await api('/deployments/existing')).deploymentConfig.versionNumber, 161);
 });
