@@ -20,8 +20,10 @@ export function isRecentStaffFix(fix, now = Date.now()) {
 }
 
 export function staffLocationIssue(error) {
-    if (error?.code === 1) return 'permission';
-    if (error?.code === 3) return 'timeout';
+    if ([1, 'OS-PLUG-GLOC-0003', 'OS-PLUG-GLOC-0008'].includes(error?.code)) return 'permission';
+    if ([3, 'OS-PLUG-GLOC-0010'].includes(error?.code)) return 'timeout';
+    if (['OS-PLUG-GLOC-0007', 'OS-PLUG-GLOC-0009', 'OS-PLUG-GLOC-0016'].includes(error?.code)) return 'disabled';
+    if (['OS-PLUG-GLOC-0014', 'OS-PLUG-GLOC-0015'].includes(error?.code)) return 'playServices';
     return 'unavailable';
 }
 
@@ -47,7 +49,7 @@ export async function requestStaffFix(provider) {
     let result;
     for (const options of REQUEST_OPTIONS) {
         result = await readPosition(provider, options);
-        if (result.fix || result.issue === 'permission') return result;
+        if (result.fix || ['permission', 'disabled', 'playServices'].includes(result.issue)) return result;
     }
     return result;
 }

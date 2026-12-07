@@ -5,6 +5,7 @@ import { ensureUprightBlob } from '../core/imageOrientation';
 import { createOperationId } from '../core/hoardingSchema';
 import { hasGpsFix, stampStaffGpsPhoto } from '../core/staffGpsStamp';
 import { isRecentStaffFix, requestStaffFix, STAFF_GPS_WATCH_OPTIONS, staffLocationIssue, staffPositionFix } from '../core/staffLocation';
+import { getStaffLocationProvider } from '../core/staffLocationProvider';
 import { getCachedStaffCameraSettings, getStaffCameraSettings, STAFF_CAMERA_REFRESH_MS, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
 import { blobToDataUrl, countPendingStaffPhotos, enqueueStaffPhoto, getPendingStaffPhotos, migrateLegacyStaffQueue, removePendingStaffPhoto, retryStaffPhotoUpload } from '../services/staffQueue';
 import './StaffUpload.css';
@@ -18,6 +19,8 @@ const GPS_LABELS = {
     unavailable: 'GPS fix nahi mila',
     stale: 'Naya GPS fix chahiye',
     unsupported: 'GPS unavailable',
+    disabled: 'Phone ki Location band hai',
+    playServices: 'Location service unavailable',
 };
 const GPS_MESSAGES = {
     permission: 'App info → Permissions → Location → Allow only while using the app. Precise location ON rakhein.',
@@ -25,6 +28,8 @@ const GPS_MESSAGES = {
     unavailable: 'GPS fix nahi mila. Location Accuracy check karein, ya khuli jagah se try karein.',
     stale: 'Naya GPS fix nahi mila. Khuli jagah par jaakar phir try karein.',
     unsupported: 'Is browser mein GPS available nahi hai. Staff Camera app ya Chrome mein kholein.',
+    disabled: 'Phone ki Location aur Google Location Accuracy ON karein, phir GPS button dabayein.',
+    playServices: 'Google Play services update aur Google Location Accuracy ON karke phir try karein.',
 };
 const needsRotation = () => !window.matchMedia(LANDSCAPE).matches;
 const isDesktop = () => !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
@@ -267,7 +272,7 @@ export default function StaffUpload() {
     const requestGps = useCallback(() => {
         if (gpsRequest.current) return gpsRequest.current;
         reportGpsIssue(null);
-        const request = requestStaffFix(navigator.geolocation)
+        const request = requestStaffFix(getStaffLocationProvider())
             .then(({ fix, issue }) => {
                 if (rememberPosition(fix) || isRecentStaffFix(gpsRef.current)) return gpsRef.current;
                 reportGpsIssue(issue);
@@ -294,10 +299,9 @@ export default function StaffUpload() {
         };
     }, [cameraEnabled, requestGps]);
 
-    const hasLocationPermission = Boolean(gps);
     useEffect(() => {
-        const provider = navigator.geolocation;
-        if (!cameraEnabled || !hasLocationPermission || !provider?.watchPosition) return;
+        const provider = getStaffLocationProvider();
+        if (!cameraEnabled || !provider?.watchPosition) return;
         let watchId;
         const clearWatch = () => {
             if (watchId === undefined) return;
@@ -333,7 +337,7 @@ export default function StaffUpload() {
             clearWatch();
             document.removeEventListener('visibilitychange', setWatch);
         };
-    }, [cameraEnabled, hasLocationPermission, rememberPosition, reportGpsIssue]);
+    }, [cameraEnabled, rememberPosition, reportGpsIssue]);
 
     const openCamera = useCallback(async () => {
         if (opening.current || !video.current || !settingsRef.current.active) return;
