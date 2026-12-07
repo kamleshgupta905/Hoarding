@@ -4,6 +4,7 @@ import { Camera, CheckCircle2, MapPin, MapPinOff, RefreshCw, RotateCcw, WifiOff,
 import { uploadStaffPhoto, fetchHoardings, saveLocalStaffUpload } from '../services/dataService';
 import { analyzeHoardingImage } from '../services/aiService';
 import { ensureUprightBlob } from '../core/imageOrientation';
+import { hasGpsFix, stampStaffGpsPhoto } from '../core/staffGpsStamp';
 import { HIRA_LOGO } from '../assets/hiraLogoData';
 import {
     blobToDataUrl,
@@ -32,166 +33,6 @@ const getCardinalDirection = (deg) => {
     const idx = Math.round(((deg %= 360) < 0 ? deg + 360 : deg) / 45) % 8;
     return directions[idx];
 };
-
-// 📍 Authentic GPS Map Camera / PinPoint Style Watermark Stamping
-const stampGpsWatermarkOnBlob = (blob, gpsData, siteInfo = {}) => new Promise((resolve) => {
-    if (!blob || !gpsData || !gpsData.latitude) {
-        resolve(blob);
-        return;
-    }
-
-    const img = new Image();
-    const url = URL.createObjectURL(blob);
-    img.onload = () => {
-        URL.revokeObjectURL(url);
-        try {
-            const canvas = document.createElement('canvas');
-            canvas.width = img.width;
-            canvas.height = img.height;
-            const ctx = canvas.getContext('2d');
-
-            // 1. Draw base photo
-            ctx.drawImage(img, 0, 0);
-
-            // 2. Compute proportional scale
-            const scale = Math.max(0.65, Math.min(1.45, canvas.width / 1200));
-            const cardWidth = Math.min(canvas.width * 0.94, 610 * scale);
-            const cardHeight = 176 * scale;
-            const padding = 16 * scale;
-            const cardX = canvas.width - cardWidth - (20 * scale);
-            const cardY = canvas.height - cardHeight - (22 * scale);
-            const radius = 14 * scale;
-
-            // 🎯 2.5 Authentic OOH Red Corner Target Brackets (┌ ┘)
-            // Stamped with bright inspection red matching master PPT proposal standards
-            const brackets = siteInfo.boundingBrackets || {};
-            const frameW = Math.round(brackets.width || Math.min(canvas.width * 0.52, 680 * scale));
-            const frameH = Math.round(brackets.height || (frameW * 0.36));
-            const frameX = Math.round(brackets.x ?? ((canvas.width - frameW) / 2));
-            const frameY = Math.round(brackets.y ?? Math.min(canvas.height * 0.28, Math.max(30 * scale, canvas.height - cardHeight - frameH - (40 * scale))));
-            const armLength = Math.max(24, Math.round(frameW * 0.12));
-            const bracketLineWidth = Math.max(3.5, Math.round(scale * 4.5));
-
-            ctx.save();
-            ctx.strokeStyle = '#ef4444'; // Bright OOH Inspection Red
-            ctx.lineWidth = bracketLineWidth;
-            ctx.lineCap = 'square';
-            ctx.lineJoin = 'miter';
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
-            ctx.shadowBlur = 6 * scale;
-
-            // Top-Left L-bracket: ┌
-            ctx.beginPath();
-            ctx.moveTo(frameX, frameY + armLength);
-            ctx.lineTo(frameX, frameY);
-            ctx.lineTo(frameX + armLength, frameY);
-            ctx.stroke();
-
-            // Bottom-Right L-bracket: ┘
-            ctx.beginPath();
-            ctx.moveTo(frameX + frameW, frameY + frameH - armLength);
-            ctx.lineTo(frameX + frameW, frameY + frameH);
-            ctx.lineTo(frameX + frameW - armLength, frameY + frameH);
-            ctx.stroke();
-            ctx.restore();
-
-            // 3. Draw rounded translucent card background
-            ctx.save();
-            ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
-            ctx.shadowBlur = 18 * scale;
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.88)'; // Premium dark slate
-
-            ctx.beginPath();
-            ctx.moveTo(cardX + radius, cardY);
-            ctx.lineTo(cardX + cardWidth - radius, cardY);
-            ctx.quadraticCurveTo(cardX + cardWidth, cardY, cardX + cardWidth, cardY + radius);
-            ctx.lineTo(cardX + cardWidth, cardY + cardHeight - radius);
-            ctx.quadraticCurveTo(cardX + cardWidth, cardY + cardHeight, cardX + cardWidth - radius, cardY + cardHeight);
-            ctx.lineTo(cardX + radius, cardY + cardHeight);
-            ctx.quadraticCurveTo(cardX, cardY + cardHeight, cardX, cardY + cardHeight - radius);
-            ctx.lineTo(cardX, cardY + radius);
-            ctx.quadraticCurveTo(cardX, cardY, cardX + radius, cardY);
-            ctx.closePath();
-            ctx.fill();
-
-            // Card border
-            ctx.lineWidth = 1.5 * scale;
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-            ctx.stroke();
-            ctx.restore();
-
-            // 4. Map Pin Circle
-            const iconSize = 36 * scale;
-            const iconX = cardX + padding;
-            const iconY = cardY + padding;
-            
-            ctx.fillStyle = '#ef4444';
-            ctx.beginPath();
-            ctx.arc(iconX + iconSize / 2, iconY + iconSize / 2, iconSize / 2, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `bold ${16 * scale}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.fillText('📍', iconX + iconSize / 2, iconY + iconSize / 2 + (5 * scale));
-
-            // 5. Card Content Text
-            const textStartX = iconX + iconSize + (12 * scale);
-            const maxTextWidth = cardWidth - (iconSize + padding * 2 + 14 * scale);
-
-            // Line 1: City & Country
-            ctx.fillStyle = '#ffffff';
-            ctx.font = `bold ${15 * scale}px sans-serif`;
-            ctx.textAlign = 'left';
-            const cityText = `${siteInfo.city || 'Meerut'}, Uttar Pradesh, India 🇮🇳`;
-            ctx.fillText(cityText, textStartX, cardY + padding + (14 * scale), maxTextWidth);
-
-            // Line 2: Locality / Site Location
-            ctx.fillStyle = '#f1f5f9';
-            ctx.font = `600 ${13 * scale}px sans-serif`;
-            const locText = siteInfo.location || siteInfo.locality || 'Verified OOH Billboard Site';
-            ctx.fillText(locText, textStartX, cardY + padding + (34 * scale), maxTextWidth);
-
-            // Line 3: Timestamp
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = `${11.5 * scale}px sans-serif`;
-            const dateStr = new Date(gpsData.capturedAt || Date.now()).toLocaleString('en-IN', {
-                weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
-                hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-            });
-            ctx.fillText(`${dateStr} IST`, textStartX, cardY + padding + (53 * scale), maxTextWidth);
-
-            // Line 4: Lat & Long Coordinates with Accuracy
-            ctx.fillStyle = '#38bdf8'; // Sky blue
-            ctx.font = `bold ${12.5 * scale}px monospace`;
-            const latStr = Number(gpsData.latitude).toFixed(6);
-            const lngStr = Number(gpsData.longitude).toFixed(6);
-            const accStr = gpsData.accuracy ? ` (±${Math.round(gpsData.accuracy)}m)` : '';
-            ctx.fillText(`Lat ${latStr}  Long ${lngStr}${accStr}`, textStartX, cardY + padding + (72 * scale), maxTextWidth);
-
-            // Line 5: Distance & Facing
-            ctx.fillStyle = '#34d399'; // Emerald Mint
-            ctx.font = `bold ${12 * scale}px sans-serif`;
-            const distPart = siteInfo.distance ? `📏 Dist: ${siteInfo.distance}` : '📏 Within Range';
-            const facingPart = siteInfo.facing ? `🧭 ${siteInfo.facing}` : '🧭 Facing: Verified';
-            ctx.fillText(`${distPart}   |   ${facingPart}`, textStartX, cardY + padding + (92 * scale), maxTextWidth);
-
-            // Line 6: PinPoint & Brand Stamp
-            ctx.fillStyle = '#f59e0b'; // Amber
-            ctx.font = `700 ${10.5 * scale}px sans-serif`;
-            ctx.fillText('🎯 GPS Map Camera • Verified OOH Audit • HIRA Advertising Co.', textStartX, cardY + padding + (112 * scale), maxTextWidth);
-
-            canvas.toBlob((stampedBlob) => {
-                resolve(stampedBlob || blob);
-            }, 'image/jpeg', 0.82);
-        } catch (e) {
-            console.warn('GPS Watermark canvas notice:', e);
-            resolve(blob);
-        }
-    };
-    img.onerror = () => resolve(blob);
-    img.src = url;
-});
 
 // 🔊 100% OFFLINE ROBUST MULTI-TIER AUDIO & VOICE ENGINE
 
@@ -439,15 +280,15 @@ const distanceMeters = (lat1, lon1, lat2, lon2) => {
 
 const requestGps = () => new Promise((resolve) => {
     if (!navigator.geolocation) {
-        resolve({ latitude: null, longitude: null, accuracy: null, capturedAt: new Date().toISOString(), error: 'Aapke phone me Geolocation support nahi hai.' });
+        resolve({ latitude: null, longitude: null, accuracy: null, error: 'Aapke phone me Geolocation support nahi hai.' });
         return;
     }
     navigator.geolocation.getCurrentPosition(
-        ({ coords }) => resolve({
+        ({ coords, timestamp }) => resolve({
             latitude: coords.latitude,
             longitude: coords.longitude,
             accuracy: coords.accuracy,
-            capturedAt: new Date().toISOString(),
+            fixedAt: timestamp,
             error: null
         }),
         (err) => {
@@ -455,7 +296,7 @@ const requestGps = () => new Promise((resolve) => {
             if (err.code === 1) errorMsg = 'Location permission block hai. Browser settings me allow karein.';
             else if (err.code === 2) errorMsg = 'Phone ka GPS/Location OFF hai. Kripya phone settings se Location ON karein.';
             else if (err.code === 3) errorMsg = 'GPS signal dhoondh raha hai. Dobara try karein.';
-            resolve({ latitude: null, longitude: null, accuracy: null, capturedAt: new Date().toISOString(), error: errorMsg, code: err.code });
+            resolve({ latitude: null, longitude: null, accuracy: null, error: errorMsg, code: err.code });
         },
         { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 }
     );
@@ -655,7 +496,7 @@ const StaffUpload = () => {
     // 📍 Real-Time Nearest Hoarding, Distance Countdown & Traffic Facing
     const liveNearest = React.useMemo(() => {
         const list = hoardingsList;
-        if (!lastGps?.latitude || !lastGps?.longitude || !list || list.length === 0) {
+        if (!hasGpsFix(lastGps) || !list || list.length === 0) {
             return null;
         }
 
@@ -830,7 +671,7 @@ const StaffUpload = () => {
         setIsGpsLoading(true);
         try {
             const gps = await requestGps();
-            if (gps.latitude && gps.longitude) {
+            if (hasGpsFix(gps)) {
                 setLastGps(gps);
                 setGpsError(null);
                 setIsGpsPromptOpen(false);
@@ -855,7 +696,7 @@ const StaffUpload = () => {
         const runVoiceAlert = () => {
             if (!isOnline) {
                 speakOfflineVoice('Internet band hai. Kripya Wi-Fi ya mobile data chalu karein.');
-            } else if (!lastGps?.latitude) {
+            } else if (!hasGpsFix(lastGps)) {
                 speakOfflineVoice('Location band hai. Kripya phone ka GPS on karein.');
             } else {
                 stopOfflineVoice();
@@ -911,12 +752,12 @@ const StaffUpload = () => {
         if (typeof navigator !== 'undefined' && navigator.geolocation) {
             try {
                 watchId = navigator.geolocation.watchPosition(
-                    ({ coords }) => {
+                    ({ coords, timestamp }) => {
                         setLastGps({
                             latitude: coords.latitude,
                             longitude: coords.longitude,
                             accuracy: coords.accuracy,
-                            capturedAt: new Date().toISOString()
+                            fixedAt: timestamp
                         });
                         setGpsError(null);
                         setIsGpsPromptOpen(false);
@@ -987,18 +828,19 @@ const StaffUpload = () => {
 
         // 🛡️ Ensure high-accuracy GPS is locked before taking photo for pinpoint matching
         let currentGps = lastGps;
-        if (!currentGps?.latitude || (currentGps.accuracy && currentGps.accuracy > 100)) {
+        const hasRecentFix = hasGpsFix(currentGps) && Date.now() - currentGps.fixedAt <= 30000;
+        if (!hasRecentFix || currentGps.accuracy > 100) {
             setIsGpsLoading(true);
             const freshGps = await requestGps();
             setIsGpsLoading(false);
-            if (freshGps.latitude && freshGps.longitude) {
-                if (!currentGps?.latitude || !currentGps.accuracy || !freshGps.accuracy || freshGps.accuracy <= currentGps.accuracy) {
+            if (hasGpsFix(freshGps)) {
+                if (!hasRecentFix || freshGps.accuracy <= currentGps.accuracy) {
                     currentGps = freshGps;
                     setLastGps(freshGps);
                 }
                 setGpsError(null);
                 setIsGpsPromptOpen(false);
-            } else if (!currentGps?.latitude) {
+            } else if (!hasRecentFix) {
                 setIsCapturing(false);
                 setGpsError(freshGps.error || 'Photo lene se pehle phone ki Location ON karein.');
                 setIsGpsPromptOpen(true);
@@ -1012,9 +854,11 @@ const StaffUpload = () => {
 
 
         try {
+            const nativeCaptureTime = isDirectBlob ? preCapturedBlob.lastModified : 0;
             const rawBlob = isDirectBlob
                 ? await ensureUprightBlob(preCapturedBlob, MAX_IMAGE_WIDTH, 0.82)
                 : await captureCameraPhoto(videoRef.current, streamRef.current);
+            const capturedAt = new Date(nativeCaptureTime || Date.now()).toISOString();
 
             // 📍 300M ADAPTIVE GEOFENCED MATCHING
             let matchedSite = '';
@@ -1028,7 +872,7 @@ const StaffUpload = () => {
             const allHoardings = hoardingsRef.current;
             const rawBase64 = await blobToDataUrl(rawBlob);
 
-            if (currentGps?.latitude && currentGps?.longitude && allHoardings.length > 0) {
+            if (hasGpsFix(currentGps) && allHoardings.length > 0) {
                 try {
                     // 🧠 Use the EXACT same structure-filtering, visual-landmark & twin-facing engine as Daily Updates
                     const aiMatchResult = await analyzeHoardingImage(
@@ -1133,7 +977,7 @@ const StaffUpload = () => {
             );
             const trafficFacing = matchedSiteData?.Facing || matchedSiteData?.['Traffic View'] || matchedSiteData?.facing || liveNearest?.trafficFacing || '';
             const compassStr = compassHeading ? `${compassHeading.direction} (${compassHeading.degrees}°)` : '';
-            const facingSummary = [compassStr, trafficFacing ? `Facing ${trafficFacing}` : ''].filter(Boolean).join(' • ') || 'Verified Facing';
+            const facingSummary = [compassStr, trafficFacing ? `Site facing ${trafficFacing}` : ''].filter(Boolean).join(' • ');
 
             // 🎯 Stamp Authentic PinPoint GPS Card onto Image
             const hasValidNearSite = (matchedDistance <= 300) && (matchedSite || (liveNearest?.isWithinRange && aiDecision !== 'NO_HOARDING_DETECTED'));
@@ -1145,17 +989,13 @@ const StaffUpload = () => {
             }
 
             const siteInfoForStamp = {
-                city: hasValidNearSite ? (matchedSiteData?.City || liveNearest?.city || 'Meerut') : 'Unverified Area',
-                location: hasValidNearSite
-                    ? (matchedSite || matchedSiteData?.["Location "] || liveNearest?.siteName || 'Verified OOH Site')
-                    : 'Out of Geofence Range',
-                locality: hasValidNearSite ? (matchedSiteData?.Locality || matchedSiteData?.Area || liveNearest?.locality || '') : '',
-                distance: matchedDistance > 0 ? `${matchedDistance}m` : (liveNearest?.distance ? `${liveNearest.distance}m` : ''),
-                facing: hasValidNearSite ? facingSummary : 'N/A',
-                trafficFacing: hasValidNearSite ? trafficFacing : '',
-                compassHeading: compassStr
+                city: matchedSiteData?.City || liveNearest?.site?.City,
+                location: matchedSite || matchedSiteData?.['Location '] || liveNearest?.siteName,
+                locality: matchedSiteData?.Locality || matchedSiteData?.Area || liveNearest?.locality,
+                distance: `Site distance ${matchedDistance} m`,
+                facing: facingSummary,
             };
-            const stampedBlob = await stampGpsWatermarkOnBlob(rawBlob, currentGps, siteInfoForStamp);
+            const stampedBlob = await stampStaffGpsPhoto(rawBlob, { ...currentGps, capturedAt }, siteInfoForStamp, matchedSiteData || liveNearest?.site);
             const base64Data = await blobToDataUrl(stampedBlob);
 
             const siteSLResolved = matchedSiteData?.SL || matchedSiteData?.['S. No.'] || matchedSiteData?.['SL NO'] || (clusterMatches[0]?.sl) || '';
@@ -1170,10 +1010,10 @@ const StaffUpload = () => {
             const item = {
                 id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
                 blob: stampedBlob,
-                capturedAt: currentGps?.capturedAt || new Date().toISOString(),
-                latitude: currentGps?.latitude || null,
-                longitude: currentGps?.longitude || null,
-                accuracy: currentGps?.accuracy || null,
+                capturedAt,
+                latitude: currentGps.latitude,
+                longitude: currentGps.longitude,
+                accuracy: currentGps.accuracy ?? null,
                 distance: siteInfoForStamp.distance,
                 facing: siteInfoForStamp.facing,
                 siteFacing: trafficFacing,
@@ -1251,7 +1091,8 @@ const StaffUpload = () => {
         setMatchBanner(null);
     };
 
-    const gpsLabel = lastGps?.latitude
+    const gpsReady = hasGpsFix(lastGps);
+    const gpsLabel = gpsReady
         ? `GPS ready${lastGps.accuracy ? ` (${Math.round(lastGps.accuracy)}m)` : ''}`
         : (gpsError || 'GPS dhoondh raha hai...');
 
@@ -1422,10 +1263,10 @@ const StaffUpload = () => {
                 </div>
                 <button 
                     type="button" 
-                    className={`staff-camera-pill ${lastGps?.latitude ? 'ready' : 'gps-warning'}`}
-                    onClick={() => !lastGps?.latitude && setIsGpsPromptOpen(true)}
+                    className={`staff-camera-pill ${gpsReady ? 'ready' : 'gps-warning'}`}
+                    onClick={() => !gpsReady && setIsGpsPromptOpen(true)}
                 >
-                    {lastGps?.latitude ? <MapPin size={16} /> : <MapPinOff size={16} />}
+                    {gpsReady ? <MapPin size={16} /> : <MapPinOff size={16} />}
                     <span>{gpsLabel}</span>
                 </button>
                 <button 
@@ -1619,7 +1460,7 @@ const StaffUpload = () => {
                             <span className="staff-hud-pin-icon">📍</span>
                             <div className="staff-hud-site-info">
                                 <strong className="staff-hud-site-name">
-                                    {liveNearest ? liveNearest.siteName : (lastGps?.latitude ? 'Scanning nearby hoardings...' : 'Waiting for GPS...')}
+                                    {liveNearest ? liveNearest.siteName : (gpsReady ? 'Scanning nearby hoardings...' : 'Waiting for GPS...')}
                                 </strong>
                                 {liveNearest?.locality && (
                                     <span className="staff-hud-site-sub">
@@ -1665,7 +1506,7 @@ const StaffUpload = () => {
                             <div className="hud-metric-text">
                                 <span className="hud-metric-label">Live GPS Fix</span>
                                 <span className="hud-metric-coords">
-                                    {lastGps?.latitude ? `${lastGps.latitude.toFixed(6)}, ${lastGps.longitude.toFixed(6)}${lastGps.accuracy ? ` (±${Math.round(lastGps.accuracy)}m)` : ''}` : 'Acquiring GPS fix...'}
+                                    {gpsReady ? `${lastGps.latitude.toFixed(6)}, ${lastGps.longitude.toFixed(6)}${lastGps.accuracy ? ` (±${Math.round(lastGps.accuracy)}m)` : ''}` : 'Acquiring GPS fix...'}
                                 </span>
                             </div>
                         </div>
@@ -1686,7 +1527,7 @@ const StaffUpload = () => {
 
                 <button
                     type="button"
-                    className={`staff-shutter ${isCapturing || isAiMatching ? 'capturing' : ''} ${!lastGps?.latitude ? 'gps-waiting' : ''}`}
+                    className={`staff-shutter ${isCapturing || isAiMatching ? 'capturing' : ''} ${!gpsReady ? 'gps-waiting' : ''}`}
                     onClick={() => capturePhoto()}
                     disabled={isCapturing}
                     aria-label="Capture site photo"
