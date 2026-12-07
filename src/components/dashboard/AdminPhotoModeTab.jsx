@@ -53,22 +53,22 @@ function BookingForm({ upload, onClose, onBooked }) {
     };
 
     const field = ([name, label, required, type = 'text']) => (
-        <label key={name}>
-            {label}
+        <div className="admin-photo-field" key={name}>
+            <label htmlFor={'photo-booking-' + name}>{label}</label>
             {type === 'lighting' ? (
-                <select name={name} defaultValue="">
+                <select id={'photo-booking-' + name} name={name} defaultValue="">
                     <option value="">Select format</option>
                     <option>Front Lit</option>
                     <option>Back Lit</option>
                     <option>Non Lit</option>
                 </select>
             ) : (
-                <input name={name} type={type} required={required} maxLength={type === 'text' ? 150 : undefined}
+                <input id={'photo-booking-' + name} name={name} type={type} required={required} maxLength={type === 'text' ? 150 : undefined}
                     min={name === 'end' ? start || undefined : type === 'number' ? (name === 'rent' ? '0' : '0.01') : undefined}
                     step={type === 'number' ? '0.01' : undefined}
                     onChange={name === 'start' ? event => setStart(event.target.value) : undefined} />
             )}
-        </label>
+        </div>
     );
 
     return (

@@ -184,7 +184,8 @@
 .admin-photo-dialog fieldset + fieldset { border-top: 1px solid #e2e8f0; padding-top: 4px; margin-top: 16px; }
 .admin-photo-dialog legend { margin-bottom: 8px; font-weight: 750; }
 .admin-photo-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.admin-photo-fields label { display: grid; gap: 4px; min-width: 0; color: #334155; font-size: .82rem; }
+.admin-photo-field { display: grid; gap: 4px; min-width: 0; }
+.admin-photo-field > label { color: #334155; font-size: .82rem; }
 .admin-photo-fields input, .admin-photo-fields select {
     width: 100%;
     min-width: 0;

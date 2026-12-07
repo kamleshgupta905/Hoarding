@@ -145,7 +145,7 @@ it('books a new inventory site from the stored GPS photo exactly once', () => {
     app.capture(far, { captureMode: 'photo' });
     const details = {
         siteName: 'New East Junction', city: 'Meerut', locality: 'East', width: '20', height: '10',
-        media: 'Unipole', lighting: 'Front Lit', facing: 'North', rent: '12000.50', client: 'Test Client',
+        media: 'Unipole', lighting: 'Front Lit', facing: 'North', trafficFrom: 'Delhi', trafficTo: 'Meerut', rent: '12000.50', client: 'Test Client',
         start: '2026-12-08', end: '2026-12-31',
     };
     expect(app.book(details, '').success).toBe(false);
@@ -159,6 +159,7 @@ it('books a new inventory site from the stored GPS photo exactly once', () => {
         ImageURL: 'https://example.com/staff.jpg', Latitude: String(far), Longitude: '0',
         'Lat-Long': far + ', 0', BookingStart: details.start, BookingEnd: details.end,
         Width: 20, Height: 10, 'Total SQ.ft': 200, Media: 'Unipole', Type: 'Front Lit',
+        'Traffic From': 'Delhi', 'Traffic To': 'Meerut',
     } });
     expect(JSON.parse(saved.site.BookingSchedule)[0]).toMatchObject({ client: details.client, start: details.start, end: details.end });
     expect(app.book({ ...details, siteName: 'Retry from another desktop' })).toMatchObject({
