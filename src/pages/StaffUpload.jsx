@@ -4,6 +4,7 @@ import { fetchHoardings, uploadStaffPhoto } from '../services/dataService';
 import { ensureUprightBlob } from '../core/imageOrientation';
 import { createOperationId } from '../core/hoardingSchema';
 import { hasGpsFix, stampStaffGpsPhoto } from '../core/staffGpsStamp';
+import { isRecentStaffFix, requestStaffFix, STAFF_GPS_WATCH_OPTIONS, staffLocationIssue, staffPositionFix } from '../core/staffLocation';
 import { getCachedStaffCameraSettings, getStaffCameraSettings, STAFF_CAMERA_REFRESH_MS, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
 import { blobToDataUrl, countPendingStaffPhotos, enqueueStaffPhoto, getPendingStaffPhotos, migrateLegacyStaffQueue, removePendingStaffPhoto, retryStaffPhotoUpload } from '../services/staffQueue';
 import './StaffUpload.css';
@@ -11,15 +12,24 @@ import './StaffUpload.css';
 const MAX_IMAGE_WIDTH = 1440;
 const LANDSCAPE = '(orientation: landscape)';
 const ROTATE_MESSAGE = 'Photo lene ke liye phone aada karein.';
-const GPS_MESSAGE = 'Photo lene ke liye phone ki Location on karein.';
+const GPS_LABELS = {
+    permission: 'Location permission',
+    timeout: 'GPS signal weak',
+    unavailable: 'GPS fix nahi mila',
+    stale: 'Naya GPS fix chahiye',
+    unsupported: 'GPS unavailable',
+};
+const GPS_MESSAGES = {
+    permission: 'App info → Permissions → Location → Allow only while using the app. Precise location ON rakhein.',
+    timeout: 'GPS signal milne mein samay lag raha hai. Khuli jagah par jaakar phir try karein.',
+    unavailable: 'GPS fix nahi mila. Location Accuracy check karein, ya khuli jagah se try karein.',
+    stale: 'Naya GPS fix nahi mila. Khuli jagah par jaakar phir try karein.',
+    unsupported: 'Is browser mein GPS available nahi hai. Staff Camera app ya Chrome mein kholein.',
+};
 const needsRotation = () => !window.matchMedia(LANDSCAPE).matches;
-const recentGps = gps => hasGpsFix(gps) && Date.now() - gps.fixedAt <= 30000;
 const isDesktop = () => !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
     && navigator.maxTouchPoints < 2
     && Math.min(window.innerWidth, window.innerHeight) > 500;
-const gpsFix = ({ coords, timestamp }) => ({
-    latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, fixedAt: timestamp,
-});
 
 function nearestSite(gps, sites) {
     const rad = Math.PI / 180;
@@ -71,14 +81,6 @@ async function normalizeNativePhoto(file) {
     } finally {
         URL.revokeObjectURL(url);
     }
-}
-
-function getPosition(provider, enableHighAccuracy) {
-    return new Promise(resolve => provider.getCurrentPosition(
-        position => resolve(gpsFix(position)),
-        () => resolve(null),
-        { enableHighAccuracy, timeout: enableHighAccuracy ? 4500 : 3500, maximumAge: 10000 },
-    ));
 }
 
 function useStaffSync(settings, online) {
@@ -163,7 +165,7 @@ export default function StaffUpload() {
     const [settings, setSettings] = useState(getCachedStaffCameraSettings);
     const [settingsReady, setSettingsReady] = useState(() => !navigator.onLine);
     const [gps, setGps] = useState(null);
-    const [gpsError, setGpsError] = useState(false);
+    const [gpsIssue, setGpsIssue] = useState(null);
     const [portraitFrame, setPortraitFrame] = useState(false);
     const [cameraError, setCameraError] = useState(false);
     const [notice, setNotice] = useState('');
@@ -173,6 +175,7 @@ export default function StaffUpload() {
     const settingsRef = useRef(settings);
     const gpsRef = useRef(null);
     const gpsRequest = useRef(null);
+    const gpsIssueRef = useRef(null);
     const sites = useRef(null);
     const video = useRef(null);
     const nativeCamera = useRef(null);
@@ -246,47 +249,91 @@ export default function StaffUpload() {
         if (settingsReady && settings.active && !desktop) sync();
     }, [desktop, settingsReady, settings.active, settings.photoMode, sync]);
 
+    const reportGpsIssue = useCallback(issue => {
+        gpsIssueRef.current = issue;
+        setGpsIssue(issue);
+    }, []);
+
+    const rememberPosition = useCallback(fix => {
+        if (!isRecentStaffFix(fix)) return false;
+        if (!gpsRef.current || fix.fixedAt > gpsRef.current.fixedAt) {
+            gpsRef.current = fix;
+            setGps(fix);
+        }
+        reportGpsIssue(null);
+        return true;
+    }, [reportGpsIssue]);
+
     const requestGps = useCallback(() => {
         if (gpsRequest.current) return gpsRequest.current;
-        const provider = navigator.geolocation;
-        if (!provider) {
-            setGpsError(true);
-            return Promise.resolve(null);
-        }
-        const request = getPosition(provider, true)
-            .then(fix => hasGpsFix(fix) ? fix : getPosition(provider, false))
-            .catch(() => null)
-            .then(fix => {
-                if (hasGpsFix(fix)) {
-                    gpsRef.current = fix;
-                    setGps(fix);
-                    setGpsError(false);
-                    return fix;
-                }
-                if (recentGps(gpsRef.current)) return gpsRef.current;
-                setGpsError(true);
+        reportGpsIssue(null);
+        const request = requestStaffFix(navigator.geolocation)
+            .then(({ fix, issue }) => {
+                if (rememberPosition(fix) || isRecentStaffFix(gpsRef.current)) return gpsRef.current;
+                reportGpsIssue(issue);
                 return null;
             })
             .finally(() => { gpsRequest.current = null; });
         gpsRequest.current = request;
         return request;
-    }, []);
+    }, [rememberPosition, reportGpsIssue]);
 
     useEffect(() => {
         if (!cameraEnabled) return;
-        requestGps();
+        const refresh = () => { if (!document.hidden) requestGps(); };
+        refresh();
         const timer = window.setInterval(() => {
-            if (!document.hidden) requestGps();
+            if (gpsIssueRef.current !== 'permission' && !isRecentStaffFix(gpsRef.current)) refresh();
         }, 10000);
-        const refreshVisible = () => { if (!document.hidden) requestGps(); };
-        window.addEventListener('focus', refreshVisible);
-        document.addEventListener('visibilitychange', refreshVisible);
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
         return () => {
             window.clearInterval(timer);
-            window.removeEventListener('focus', refreshVisible);
-            document.removeEventListener('visibilitychange', refreshVisible);
+            window.removeEventListener('focus', refresh);
+            document.removeEventListener('visibilitychange', refresh);
         };
     }, [cameraEnabled, requestGps]);
+
+    const hasLocationPermission = Boolean(gps);
+    useEffect(() => {
+        const provider = navigator.geolocation;
+        if (!cameraEnabled || !hasLocationPermission || !provider?.watchPosition) return;
+        let watchId;
+        const clearWatch = () => {
+            if (watchId === undefined) return;
+            provider.clearWatch(watchId);
+            watchId = undefined;
+        };
+        const setWatch = () => {
+            if (document.hidden) {
+                clearWatch();
+            } else if (watchId === undefined && gpsIssueRef.current !== 'permission') {
+                try {
+                    watchId = provider.watchPosition(
+                        position => rememberPosition(staffPositionFix(position)),
+                        error => {
+                            const issue = staffLocationIssue(error);
+                            if (issue === 'permission') {
+                                clearWatch();
+                                gpsRef.current = null;
+                                setGps(null);
+                            }
+                            if (!isRecentStaffFix(gpsRef.current)) reportGpsIssue(issue);
+                        },
+                        STAFF_GPS_WATCH_OPTIONS,
+                    );
+                } catch {
+                    // Periodic location requests can still work without a watcher.
+                }
+            }
+        };
+        setWatch();
+        document.addEventListener('visibilitychange', setWatch);
+        return () => {
+            clearWatch();
+            document.removeEventListener('visibilitychange', setWatch);
+        };
+    }, [cameraEnabled, hasLocationPermission, rememberPosition, reportGpsIssue]);
 
     const openCamera = useCallback(async () => {
         if (opening.current || !video.current || !settingsRef.current.active) return;
@@ -361,10 +408,10 @@ export default function StaffUpload() {
             // Save the frame from this tap while GPS obtains a fix in parallel.
             const [blob, fix] = await Promise.all([
                 file ? normalizeNativePhoto(file) : snapshot(video.current),
-                recentGps(gpsRef.current) ? gpsRef.current : requestGps(),
+                isRecentStaffFix(gpsRef.current) ? gpsRef.current : requestGps(),
             ]);
-            if (!recentGps(fix)) {
-                showNotice(GPS_MESSAGE);
+            if (!isRecentStaffFix(fix)) {
+                showNotice(GPS_MESSAGES[gpsIssueRef.current] || GPS_MESSAGES.unavailable);
                 return;
             }
             const current = settingsRef.current;
@@ -414,7 +461,12 @@ export default function StaffUpload() {
         );
     }
 
-    const gpsReady = recentGps(gps);
+    const gpsReady = isRecentStaffFix(gps);
+    const checkLocation = () => {
+        requestGps().then(fix => {
+            if (!fix) showNotice(GPS_MESSAGES[gpsIssueRef.current] || GPS_MESSAGES.unavailable);
+        });
+    };
     return (
         <main className="staff-camera-shell" aria-label="Staff Camera">
             <video ref={video} className={'camera-viewfinder' + (portraitFrame ? ' camera-viewfinder-crop' : '')}
@@ -436,8 +488,8 @@ export default function StaffUpload() {
             ) : (
                 <>
                     <div className="camera-status">
-                        <button type="button" className="camera-pill" onClick={requestGps} aria-label={gpsReady ? 'Refresh GPS' : 'Enable GPS'}>
-                            <MapPin size={15} /> {gpsReady ? 'GPS ready' : gpsError ? 'Location on karein' : 'GPS dhoondh raha hai'}
+                        <button type="button" className="camera-pill" onClick={checkLocation} aria-label={gpsReady ? 'Refresh GPS' : 'Check GPS'}>
+                            <MapPin size={15} /> {gpsReady ? 'GPS ready' : (GPS_LABELS[gpsIssue] || 'GPS dhoondh raha hai')}
                         </button>
                         {settings.photoMode && <span className="camera-pill">Photo Mode</span>}
                         {!online && pending === 0 && <span className="camera-pill">Offline</span>}
