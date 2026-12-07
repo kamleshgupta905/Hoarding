@@ -57,13 +57,13 @@ export const getJson = async (params, timeoutMs = 60000) => {
   return response.json();
 };
 
-export const postOpaque = async (payload) => {
+export const postOpaque = async (payload, timeoutMs = 60000) => {
   await fetchWithTimeout(APPS_SCRIPT_URL, {
     method: 'POST',
     mode: 'no-cors',
     headers: { 'Content-Type': 'text/plain' },
     body: JSON.stringify(payload)
-  }, 60000);
+  }, timeoutMs);
 };
 
 export const postDirect = async (payload, timeoutMs = 60000) => {
@@ -307,33 +307,27 @@ export const postStaffPhoto = async (payload) => {
     return {
       success: false,
       clientUploadId,
+      retryable: false,
       error: 'This device is not authorised for uploads. Please open the staff link shared by your admin.'
     };
   }
-  const postPromise = postOpaque({ action: 'staffUploadPhoto', staffToken, clientUploadId, ...payload });
-  
   try {
-    await postPromise;
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      try {
-        const status = await getJson({ action: 'staffUploadStatus', staffToken, clientUploadId }, 10000);
-        if (status.status === 'COMPLETED') return { ...status.result, success: true, clientUploadId };
-        if (status.status === 'FAILED') {
-          const failErr = new Error(status.error || 'Photo upload failed.');
-          failErr.isUploadFailure = true;
-          throw failErr;
-        }
-      } catch (err) {
-        if (err.isUploadFailure || (err.message && err.message.toLowerCase().includes('failed'))) throw err;
-      }
-      await sleep(Math.min(2000, 600 + attempt * 120));
-    }
-  } catch (err) {
-    if (err.isUploadFailure || (err.message && err.message.toLowerCase().includes('failed'))) {
-      return { success: false, error: err.message, clientUploadId };
-    }
-    console.warn('Staff photo status polling notice:', err);
+    await postOpaque({ ...payload, action: 'staffUploadPhoto', staffToken, clientUploadId }, 12000);
+  } catch {
+    // A lost response can still mean the photo saved. Check the same upload ID before resending.
   }
-  // Upload confirmation timed out — do NOT claim success
+  for (const delay of [0, 450, 900, 1500, 2000]) {
+    if (delay) await sleep(delay);
+    try {
+      const status = await getJson({ action: 'staffUploadStatus', staffToken, clientUploadId }, 2400);
+      if (status.status === 'COMPLETED') return { ...status.result, success: true, clientUploadId };
+      if (status.status === 'FAILED') {
+        return { success: false, clientUploadId, retryable: status.result?.retryable !== false && status.retryable !== false,
+          error: status.error || 'Photo upload failed.' };
+      }
+    } catch {
+      // The next confirmation read or queued retry reuses this upload ID.
+    }
+  }
   return { success: false, pending: true, clientUploadId, error: 'Upload confirmation timed out. Photo queued for retry.' };
 };

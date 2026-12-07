@@ -2630,7 +2630,9 @@ export const fetchStaffUploads = async () => {
 
 export const uploadStaffPhoto = async (payload) => {
   const result = await postStaffPhoto(payload);
-  if (!result?.success) throw new Error(result?.error || 'Photo upload was not confirmed.');
+  if (!result?.success) {
+    throw Object.assign(new Error(result?.error || 'Photo upload was not confirmed.'), { retryable: result?.retryable !== false });
+  }
   return result;
 };
 

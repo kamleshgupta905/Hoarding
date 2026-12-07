@@ -5,14 +5,13 @@ import { bookPhotoModeSite, fetchPhotoModeUploads, STAFF_CAMERA_REFRESH_MS } fro
 import './AdminPhotoMode.css';
 
 const siteFields = [
-    ['siteName', 'Site name', true],
+    ['siteName', 'Site name / landmark', true],
     ['city', 'City', true],
-    ['locality', 'Area / locality'],
+    ['locality', 'Locality / area'],
+    ['facing', 'Facing / traffic view'],
     ['width', 'Width (ft)', false, 'number'],
     ['height', 'Height (ft)', false, 'number'],
-    ['media', 'Site type'],
-    ['lighting', 'Lighting'],
-    ['facing', 'Facing'],
+    ['lighting', 'Media format', false, 'lighting'],
     ['rent', 'Monthly rent (₹)', false, 'number'],
 ];
 const bookingFields = [
@@ -54,13 +53,22 @@ function BookingForm({ upload, onClose, onBooked }) {
     };
 
     const field = ([name, label, required, type = 'text']) => (
-        <label key={name}>
-            {label}
-            <input name={name} type={type} required={required} maxLength={type === 'text' ? 150 : undefined}
-                min={name === 'end' ? start || undefined : type === 'number' ? (name === 'rent' ? '0' : '0.01') : undefined}
-                step={type === 'number' ? '0.01' : undefined}
-                onChange={name === 'start' ? event => setStart(event.target.value) : undefined} />
-        </label>
+        <div className="admin-photo-field" key={name}>
+            <label htmlFor={'photo-booking-' + name}>{label}</label>
+            {type === 'lighting' ? (
+                <select id={'photo-booking-' + name} name={name} defaultValue="">
+                    <option value="">Select format</option>
+                    <option>Front Lit</option>
+                    <option>Back Lit</option>
+                    <option>Non Lit</option>
+                </select>
+            ) : (
+                <input id={'photo-booking-' + name} name={name} type={type} required={required} maxLength={type === 'text' ? 150 : undefined}
+                    min={name === 'end' ? start || undefined : type === 'number' ? (name === 'rent' ? '0' : '0.01') : undefined}
+                    step={type === 'number' ? '0.01' : undefined}
+                    onChange={name === 'start' ? event => setStart(event.target.value) : undefined} />
+            )}
+        </div>
     );
 
     return (
@@ -72,16 +80,27 @@ function BookingForm({ upload, onClose, onBooked }) {
                     <button type="button" aria-label="Close booking" className="admin-photo-close" disabled={busy} onClick={onClose}><X size={19} /></button>
                 </header>
                 <div className="admin-photo-form-content">
-                    <img className="admin-photo-form-image" src={getImageUrl(upload)} alt="Staff photo for the new site" />
-                    <div className="admin-photo-gps"><MapPin size={15} /> {upload.Latitude}, {upload.Longitude}</div>
-                    <fieldset disabled={busy}>
-                        <legend>Site details</legend>
-                        <div className="admin-photo-fields">{siteFields.map(field)}</div>
-                    </fieldset>
-                    <fieldset disabled={busy}>
-                        <legend>Booking details</legend>
-                        <div className="admin-photo-fields">{bookingFields.map(field)}</div>
-                    </fieldset>
+                    <div className="admin-photo-form-preview">
+                        <img className="admin-photo-form-image" src={getImageUrl(upload)} alt="GPS-stamped staff photo" />
+                        <div className="admin-photo-gps"><MapPin size={15} /> {upload.Latitude}, {upload.Longitude}</div>
+                    </div>
+                    <div>
+                        <fieldset disabled={busy}>
+                            <legend>Inventory details</legend>
+                            <div className="admin-photo-fields">{siteFields.map(field)}</div>
+                            <details className="admin-photo-traffic">
+                                <summary>Traffic direction (optional)</summary>
+                                <div className="admin-photo-fields">
+                                    {field(['trafficFrom', 'Traffic from'])}
+                                    {field(['trafficTo', 'Traffic to'])}
+                                </div>
+                            </details>
+                        </fieldset>
+                        <fieldset disabled={busy}>
+                            <legend>Booking details</legend>
+                            <div className="admin-photo-fields">{bookingFields.map(field)}</div>
+                        </fieldset>
+                    </div>
                 </div>
                 <footer>
                     {error && <p role="alert" className="admin-photo-error">{error}</p>}
