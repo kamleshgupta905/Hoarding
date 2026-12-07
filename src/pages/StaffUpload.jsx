@@ -21,6 +21,7 @@ import './StaffUpload.css';
 const UPLOADED_COUNT_KEY = 'staff_photo_uploaded_count';
 const MAX_IMAGE_WIDTH = 1440;
 const UNDO_DELAY_MS = 1400;
+const isRecentGpsFix = gps => hasGpsFix(gps) && Date.now() - gps.fixedAt <= 30000;
 
 const getStoredUploadedCount = () => {
     const value = Number(localStorage.getItem(UPLOADED_COUNT_KEY) || '0');
@@ -424,6 +425,11 @@ const StaffUpload = () => {
     const [pendingCount, setPendingCount] = React.useState(0);
     const [uploadedCount, setUploadedCount] = React.useState(getStoredUploadedCount);
     const [lastGps, setLastGps] = React.useState(null);
+    const lastGpsRef = React.useRef(null);
+    const rememberGps = gps => {
+        lastGpsRef.current = gps;
+        setLastGps(gps);
+    };
     const [cameraSettings, setCameraSettings] = React.useState(getCachedStaffCameraSettings);
     const cameraSettingsRef = React.useRef(cameraSettings);
     const [settingsReady, setSettingsReady] = React.useState(() => !navigator.onLine);
@@ -711,8 +717,8 @@ const StaffUpload = () => {
         setIsGpsLoading(true);
         try {
             const gps = await requestGps();
-            if (hasGpsFix(gps)) {
-                setLastGps(gps);
+            if (hasGpsFix(gps) || isRecentGpsFix(lastGpsRef.current)) {
+                if (hasGpsFix(gps)) rememberGps(gps);
                 setGpsError(null);
                 setIsGpsPromptOpen(false);
                 stopOfflineVoice();
@@ -793,7 +799,7 @@ const StaffUpload = () => {
             try {
                 watchId = navigator.geolocation.watchPosition(
                     ({ coords, timestamp }) => {
-                        setLastGps({
+                        rememberGps({
                             latitude: coords.latitude,
                             longitude: coords.longitude,
                             accuracy: coords.accuracy,
@@ -874,20 +880,21 @@ const StaffUpload = () => {
         playChime('shutter');
 
         // 🛡️ Ensure high-accuracy GPS is locked before taking photo for pinpoint matching
-        let currentGps = lastGps;
-        const hasRecentFix = hasGpsFix(currentGps) && Date.now() - currentGps.fixedAt <= 30000;
+        let currentGps = lastGpsRef.current;
+        const hasRecentFix = isRecentGpsFix(currentGps);
         if (!hasRecentFix || currentGps.accuracy > 100) {
             setIsGpsLoading(true);
             const freshGps = await requestGps();
             setIsGpsLoading(false);
+            if (isRecentGpsFix(lastGpsRef.current)) currentGps = lastGpsRef.current;
             if (hasGpsFix(freshGps)) {
                 if (!hasRecentFix || freshGps.accuracy <= currentGps.accuracy) {
                     currentGps = freshGps;
-                    setLastGps(freshGps);
+                    rememberGps(freshGps);
                 }
                 setGpsError(null);
                 setIsGpsPromptOpen(false);
-            } else if (!hasRecentFix) {
+            } else if (!isRecentGpsFix(currentGps)) {
                 setIsCapturing(false);
                 setGpsError(freshGps.error || 'Photo lene se pehle phone ki Location ON karein.');
                 setIsGpsPromptOpen(true);
@@ -1342,7 +1349,7 @@ const StaffUpload = () => {
                         </div>
                         <h3>Location (GPS) On Karein</h3>
                         <p>
-                            Photo par location stamp lagane aur Admin Review ke liye bhejne se pehle phone ka GPS On karein.
+                            Photo par location stamp lagane ke liye phone ka GPS On karein.
                         </p>
 
                         {gpsError && (
