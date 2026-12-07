@@ -5,54 +5,87 @@ import {
     AlertCircle, Check, Trash2, Smartphone, Download
 } from 'lucide-react';
 import { APP_VERSION, APP_BUILD_DATE } from '../../version';
-import { getStaffCameraRange, saveStaffCameraRange } from '../../services/staffCameraSettings';
+import { getStaffCameraSettings, saveStaffCameraSetting, STAFF_CAMERA_REFRESH_MS } from '../../services/staffCameraSettings';
+import './AdminPhotoMode.css';
 
-const StaffCameraRangeSetting = () => {
-    const [limitEnabled, setLimitEnabled] = React.useState(null);
-    const [busy, setBusy] = React.useState(true);
+const cameraControls = [
+    ['active', 'Staff App Active', 'Turn the staff camera and uploads on or off.'],
+    ['limitEnabled', '300 m photo limit', 'Applies to regular photos. Turn off to allow distant photos for review.'],
+    ['photoMode', 'Photo Mode', 'Send new GPS photos to Photo Mode for new-site booking, at any distance.'],
+];
+
+const StaffCameraSettings = () => {
+    const [settings, setSettings] = React.useState(null);
+    const [saving, setSaving] = React.useState('');
     const [message, setMessage] = React.useState('');
+    const [error, setError] = React.useState('');
+    const editVersion = React.useRef(0);
+    const savingRef = React.useRef(false);
 
     React.useEffect(() => {
-        let active = true;
-        getStaffCameraRange()
-            .then(enabled => { if (active) setLimitEnabled(enabled); })
-            .catch(error => { if (active) setMessage(error.message); })
-            .finally(() => { if (active) setBusy(false); });
-        return () => { active = false; };
+        let mounted = true;
+        let loading = false;
+        const refresh = async () => {
+            if (savingRef.current || loading || document.hidden) return;
+            loading = true;
+            const version = editVersion.current;
+            try {
+                const latest = await getStaffCameraSettings();
+                if (mounted && version === editVersion.current) {
+                    setSettings(latest);
+                    if (version === 0) setError('');
+                }
+            } catch (err) {
+                if (mounted && version === editVersion.current && version === 0) setError(err.message);
+            } finally {
+                loading = false;
+            }
+        };
+        refresh();
+        const timer = window.setInterval(refresh, STAFF_CAMERA_REFRESH_MS);
+        return () => { mounted = false; window.clearInterval(timer); };
     }, []);
 
-    const changeSetting = async nextValue => {
-        setBusy(true);
+    const changeSetting = async (key, label) => {
+        if (savingRef.current) return;
+        savingRef.current = true;
+        editVersion.current += 1;
+        setSaving(key);
+        setError('');
         setMessage('');
+        const enabled = !settings[key];
         try {
-            setLimitEnabled(await saveStaffCameraRange(nextValue));
-            setMessage('Saved for staff cameras.');
-        } catch (error) {
-            setMessage(error.message);
+            setSettings(await saveStaffCameraSetting(key, enabled));
+            setMessage(label + ' saved ' + (enabled ? 'ON.' : 'OFF.'));
+        } catch (err) {
+            setError(err.message);
         } finally {
-            setBusy(false);
+            savingRef.current = false;
+            setSaving('');
         }
     };
 
     return (
-        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px' }}>
-            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', color: '#0f172a', fontWeight: 700 }}>
-                <span>Staff Camera · 300 m photo limit</span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {limitEnabled === null ? '—' : limitEnabled ? 'ON' : 'OFF'}
-                    <input type="checkbox" role="switch" checked={limitEnabled === true}
-                        disabled={busy || limitEnabled === null} aria-label="Staff Camera 300 m photo limit"
-                        onChange={event => changeSetting(event.target.checked)}
-                        style={{ width: '18px', height: '18px', accentColor: '#0f766e' }} />
-                </span>
-            </label>
-            <p style={{ margin: '6px 0 0', color: '#475569', fontSize: '0.8rem' }}>
-                ON limits photos to 300 m from a registered hoarding. OFF allows photos from farther away for admin review. GPS stays required.
+        <section className="admin-camera-settings" aria-label="Staff Camera settings">
+            {cameraControls.map(([key, label, description]) => (
+                <div className="admin-camera-setting" key={key}>
+                    <div>
+                        <strong>{label}</strong>
+                        <p>{description}</p>
+                    </div>
+                    <button type="button" role="switch" aria-label={label} aria-checked={settings?.[key] === true}
+                        className="admin-camera-switch" disabled={!settings || Boolean(saving)}
+                        onClick={() => changeSetting(key, label)}>
+                        <span className="admin-camera-switch-track" aria-hidden="true" />
+                        <span aria-hidden="true">{settings ? (settings[key] ? 'ON' : 'OFF') : '—'}</span>
+                    </button>
+                </div>
+            ))}
+            <p className="admin-camera-settings-message" role="status">
+                {saving ? 'Saving…' : (message || (!settings && !error ? 'Loading camera settings…' : ''))}
             </p>
-            <div role="status" style={{ color: '#475569', fontSize: '0.78rem' }}>
-                {busy ? (limitEnabled === null ? 'Loading camera setting…' : 'Saving camera setting…') : message}
-            </div>
-        </div>
+            {error && <p className="admin-photo-error" role="alert">{error}</p>}
+        </section>
     );
 };
 
@@ -83,7 +116,7 @@ const AdminSettingsModal = ({
                     <button onClick={onClose} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><X size={20} /></button>
                 </div>
                 <div className="modal-body" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '72vh', overflowY: 'auto' }}>
-                    <StaffCameraRangeSetting />
+                    <StaffCameraSettings />
                     {/* Version Info Box */}
                     <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div>

@@ -5,7 +5,7 @@ import { uploadStaffPhoto, fetchHoardings, saveLocalStaffUpload } from '../servi
 import { analyzeHoardingImage } from '../services/aiService';
 import { ensureUprightBlob } from '../core/imageOrientation';
 import { hasGpsFix, stampStaffGpsPhoto } from '../core/staffGpsStamp';
-import { getCachedStaffCameraRange, getStaffCameraRange, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
+import { getCachedStaffCameraSettings, getStaffCameraSettings, STAFF_CAMERA_REFRESH_MS, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
 import { HIRA_LOGO } from '../assets/hiraLogoData';
 import {
     blobToDataUrl,
@@ -424,7 +424,13 @@ const StaffUpload = () => {
     const [pendingCount, setPendingCount] = React.useState(0);
     const [uploadedCount, setUploadedCount] = React.useState(getStoredUploadedCount);
     const [lastGps, setLastGps] = React.useState(null);
-    const [rangeLimitEnabled, setRangeLimitEnabled] = React.useState(getCachedStaffCameraRange);
+    const [cameraSettings, setCameraSettings] = React.useState(getCachedStaffCameraSettings);
+    const cameraSettingsRef = React.useRef(cameraSettings);
+    const [settingsReady, setSettingsReady] = React.useState(() => !navigator.onLine);
+    const updateCameraSettings = React.useCallback(settings => {
+        cameraSettingsRef.current = settings;
+        setCameraSettings(settings);
+    }, []);
     const [gpsError, setGpsError] = React.useState(null);
     const [isGpsPromptOpen, setIsGpsPromptOpen] = React.useState(false);
     const [isGpsLoading, setIsGpsLoading] = React.useState(false);
@@ -515,28 +521,42 @@ const StaffUpload = () => {
     }, []);
 
     React.useEffect(() => {
-        let active = true;
-        const refreshRange = () => {
-            if (!navigator.onLine || document.hidden) return;
-            getStaffCameraRange().then(enabled => { if (active) setRangeLimitEnabled(enabled); }).catch(() => {});
+        let mounted = true;
+        let inFlight = false;
+        const refreshSettings = async () => {
+            if (!navigator.onLine || document.hidden || inFlight) return;
+            inFlight = true;
+            const previous = cameraSettingsRef.current;
+            try {
+                const settings = await getStaffCameraSettings();
+                if (mounted && previous === cameraSettingsRef.current) updateCameraSettings(settings);
+            } catch {
+                // The server rechecks every queued upload when the connection returns.
+            } finally {
+                inFlight = false;
+                if (mounted) setSettingsReady(true);
+            }
         };
-        refreshRange();
-        const timer = window.setInterval(refreshRange, 30000);
-        window.addEventListener('online', refreshRange);
-        window.addEventListener('focus', refreshRange);
+        refreshSettings();
+        const timer = window.setInterval(refreshSettings, STAFF_CAMERA_REFRESH_MS);
+        window.addEventListener('online', refreshSettings);
+        window.addEventListener('focus', refreshSettings);
+        document.addEventListener('visibilitychange', refreshSettings);
         return () => {
-            active = false;
+            mounted = false;
             window.clearInterval(timer);
-            window.removeEventListener('online', refreshRange);
-            window.removeEventListener('focus', refreshRange);
+            window.removeEventListener('online', refreshSettings);
+            window.removeEventListener('focus', refreshSettings);
+            document.removeEventListener('visibilitychange', refreshSettings);
         };
-    }, []);
+    }, [updateCameraSettings]);
 
     const liveNearest = React.useMemo(() => {
+        if (cameraSettings.photoMode) return null;
         const nearest = findNearestSite(lastGps, hoardingsList);
         if (!nearest) return null;
         const { site, distance } = nearest;
-        const isWithinRange = !rangeLimitEnabled || distance <= STAFF_CAPTURE_RADIUS_METERS;
+        const isWithinRange = !cameraSettings.limitEnabled || distance <= STAFF_CAPTURE_RADIUS_METERS;
         return {
             distance: Math.round(distance),
             siteName: isWithinRange ? (site["Location "] || site.Location || site.siteName || 'Hoarding Site') : 'Out of 300 m range',
@@ -545,7 +565,7 @@ const StaffUpload = () => {
             city: isWithinRange ? (site.City || '') : '',
             isLocked: isWithinRange,
         };
-    }, [lastGps, hoardingsList, rangeLimitEnabled]);
+    }, [lastGps, hoardingsList, cameraSettings.limitEnabled, cameraSettings.photoMode]);
 
     const refreshPendingCount = React.useCallback(async () => {
         setPendingCount(await countPendingStaffPhotos());
@@ -569,20 +589,25 @@ const StaffUpload = () => {
     }, []);
 
     const flushQueue = React.useCallback(async () => {
-        if (flushingRef.current || !navigator.onLine) return;
+        if (flushingRef.current || !navigator.onLine || !cameraSettingsRef.current.active) return;
         flushingRef.current = true;
         setSyncError('');
         setIsUploading(true);
 
         try {
-            while (navigator.onLine) {
+            while (navigator.onLine && cameraSettingsRef.current.active) {
                 const queue = await getPendingStaffPhotos();
                 if (!queue.length) break;
-                const item = queue[0];
+                const item = queue.find(photo => photo.captureMode !== 'photo' || cameraSettingsRef.current.photoMode);
+                if (!item) {
+                    setSyncError('Saved Photo Mode photos will sync when the admin enables Photo Mode again.');
+                    break;
+                }
 
                 try {
                     await uploadStaffPhoto({
                         clientUploadId: item.id,
+                        captureMode: item.captureMode || 'review',
                         fileData: await blobToDataUrl(item.blob),
                         mimeType: 'image/jpeg',
                         capturedAt: item.capturedAt,
@@ -627,6 +652,7 @@ const StaffUpload = () => {
     }, [flushQueue]);
 
     const startCamera = React.useCallback(async () => {
+        if (!cameraSettingsRef.current.active) return;
         setCameraError('');
         try {
             if (streamRef.current) {
@@ -655,6 +681,10 @@ const StaffUpload = () => {
                 throw new Error('Camera stream not available');
             }
 
+            if (!cameraSettingsRef.current.active || !videoRef.current) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
             streamRef.current = stream;
             if (videoRef.current) {
                 videoRef.current.srcObject = stream;
@@ -698,7 +728,7 @@ const StaffUpload = () => {
 
     // 📢 RECURRING OFFLINE AI VOICE ALERTS (Clean spoken Hindi, no beeps)
     React.useEffect(() => {
-        if (isVoiceMuted) {
+        if (isVoiceMuted || !cameraSettings.active) {
             stopOfflineVoice();
             return;
         }
@@ -722,10 +752,10 @@ const StaffUpload = () => {
             window.clearInterval(loopTimer);
             stopOfflineVoice();
         };
-    }, [isOnline, lastGps, isVoiceMuted]);
+    }, [isOnline, lastGps, isVoiceMuted, cameraSettings.active]);
 
     React.useEffect(() => {
-        if (isDesktop && !overrideDesktop) return;
+        if (!settingsReady || !cameraSettings.active || (isDesktop && !overrideDesktop)) return;
 
         migrateLegacyStaffQueue().then(refreshPendingCount).then(flushQueue).catch(() => setSyncError('Could not open saved photos on this device.'));
         const camTimer = setTimeout(() => {
@@ -805,10 +835,16 @@ const StaffUpload = () => {
             if (streamRef.current) {
                 try {
                     streamRef.current.getTracks().forEach(track => track.stop());
+                    streamRef.current = null;
+                    setCameraReady(false);
                 } catch {}
             }
         };
-    }, [flushQueue, refreshPendingCount, startCamera, isDesktop, overrideDesktop]);
+    }, [flushQueue, refreshPendingCount, startCamera, isDesktop, overrideDesktop, settingsReady, cameraSettings.active]);
+
+    React.useEffect(() => {
+        if (settingsReady && cameraSettings.active && cameraSettings.photoMode) flushQueue();
+    }, [settingsReady, cameraSettings.active, cameraSettings.photoMode, flushQueue]);
 
     const showMatchBanner = (bannerData) => {
         window.clearTimeout(bannerTimerRef.current);
@@ -819,6 +855,7 @@ const StaffUpload = () => {
     };
 
     const capturePhoto = async (preCapturedBlob = null) => {
+        if (!cameraSettingsRef.current.active || !settingsReady) return;
         unlockAudio();
         const isDirectBlob = preCapturedBlob instanceof Blob;
         if (!isDirectBlob && (!videoRef.current || !cameraReady)) {
@@ -864,12 +901,14 @@ const StaffUpload = () => {
 
 
         try {
+            const settings = navigator.onLine
+                ? await getStaffCameraSettings().catch(() => cameraSettingsRef.current)
+                : cameraSettingsRef.current;
+            updateCameraSettings(settings);
+            if (!settings.active) return;
             const allHoardings = hoardingsRef.current;
-            const nearest = findNearestSite(currentGps, allHoardings);
-            const limitEnabled = navigator.onLine
-                ? await getStaffCameraRange().catch(getCachedStaffCameraRange)
-                : getCachedStaffCameraRange();
-            setRangeLimitEnabled(limitEnabled);
+            const nearest = settings.photoMode ? null : findNearestSite(currentGps, allHoardings);
+            const limitEnabled = settings.limitEnabled && !settings.photoMode;
 
             if (limitEnabled && (!nearest || nearest.distance > STAFF_CAPTURE_RADIUS_METERS)) {
                 showMatchBanner({
@@ -921,7 +960,7 @@ const StaffUpload = () => {
 
             const distance = hasSiteMatch ? matchDistance : nearest?.distance;
             const farCapture = distance === undefined || distance > STAFF_CAPTURE_RADIUS_METERS;
-            const aiDecision = farCapture ? 'STAFF_OUTSIDE_300M_REVIEW' : (hasSiteMatch ? 'STAFF_REVIEW_SUGGESTED' : 'STAFF_GPS_REVIEW');
+            const aiDecision = settings.photoMode ? 'PHOTO_MODE' : farCapture ? 'STAFF_OUTSIDE_300M_REVIEW' : (hasSiteMatch ? 'STAFF_REVIEW_SUGGESTED' : 'STAFF_GPS_REVIEW');
             const stampSite = matchedSiteData || (nearest?.distance <= STAFF_CAPTURE_RADIUS_METERS ? nearest.site : null);
             const trafficFacing = stampSite?.Facing || stampSite?.['Traffic View'] || stampSite?.facing || '';
             const compassStr = compassHeading ? compassHeading.direction + ' (' + compassHeading.degrees + '°)' : '';
@@ -948,6 +987,7 @@ const StaffUpload = () => {
             const item = {
                 id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
                 blob: stampedBlob,
+                captureMode: settings.photoMode ? 'photo' : 'review',
                 capturedAt,
                 latitude: currentGps.latitude,
                 longitude: currentGps.longitude,
@@ -990,8 +1030,11 @@ const StaffUpload = () => {
                 ApprovedSite: '',
                 OrientationNormalized: true
             };
-            saveLocalStaffUpload(localRecord);
-            window.dispatchEvent(new CustomEvent('staff:photo-uploaded', { detail: localRecord }));
+            if (!cameraSettingsRef.current.active) return;
+            if (!settings.photoMode) {
+                saveLocalStaffUpload(localRecord);
+                window.dispatchEvent(new CustomEvent('staff:photo-uploaded', { detail: localRecord }));
+            }
 
             await enqueueStaffPhoto(item);
             await refreshPendingCount();
@@ -999,13 +1042,13 @@ const StaffUpload = () => {
             lastCaptureIdRef.current = item.id;
             setLatestStillPending(true);
             showMatchBanner({
-                siteName: matchedSite || (farCapture ? 'Photo queued for review · outside 300 m' : 'Photo queued for admin review'),
+                siteName: settings.photoMode ? 'Photo Mode · saved for upload' : matchedSite || (farCapture ? 'Photo queued for review · outside 300 m' : 'Photo queued for admin review'),
                 status: siteStatus,
                 distance: distance === undefined ? null : Math.round(distance),
                 confidence: matchConfidence,
                 facing: trafficFacing,
             });
-            speakOfflineVoice('Photo admin review ke liye save ho gayi hai.');
+            speakOfflineVoice(settings.photoMode ? 'Photo Mode ke liye photo save ho gayi hai.' : 'Photo admin review ke liye save ho gayi hai.');
             scheduleFlush();
         } catch (error) {
             setCameraError(error instanceof Error ? error.message : 'Photo capture failed. Please try again.');
@@ -1104,6 +1147,20 @@ const StaffUpload = () => {
         );
     }
 
+    if (!settingsReady || !cameraSettings.active) {
+        return (
+            <main className="staff-desktop-guard-page">
+                <div className="staff-desktop-guard-card" role="status">
+                    <Camera size={32} />
+                    <h1>{settingsReady ? 'Staff Camera is disabled' : 'Checking Staff Camera settings…'}</h1>
+                    <p>{settingsReady
+                        ? 'Admin ne Staff Camera band kiya hai. Active karte hi camera yahan khul jayega.'
+                        : 'Camera ki current setting check ho rahi hai.'}</p>
+                </div>
+            </main>
+        );
+    }
+
     return (
         <main className="staff-camera-page">
             <input
@@ -1122,6 +1179,8 @@ const StaffUpload = () => {
                 muted
                 autoPlay
             />
+
+            {cameraSettings.photoMode && <div className="staff-photo-mode-label">Photo Mode · New site</div>}
 
             {/* 📷 Camera Permission & Native Hardware Camera Fallback Card */}
             {!cameraReady && (

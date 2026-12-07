@@ -46,7 +46,7 @@ export const clearAdminSession = () => {
   }
 };
 
-const getJson = async (params, timeoutMs = 60000) => {
+export const getJson = async (params, timeoutMs = 60000) => {
   const url = new URL(APPS_SCRIPT_URL);
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
@@ -57,7 +57,7 @@ const getJson = async (params, timeoutMs = 60000) => {
   return response.json();
 };
 
-const postOpaque = async (payload) => {
+export const postOpaque = async (payload) => {
   await fetchWithTimeout(APPS_SCRIPT_URL, {
     method: 'POST',
     mode: 'no-cors',
