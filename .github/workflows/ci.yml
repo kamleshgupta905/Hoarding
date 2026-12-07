@@ -32,3 +32,6 @@ jobs:
         env:
           # REAL_NETWORK is intentionally not set here, so live-network tests are skipped
           VITE_GEMINI_API_KEY: ${{ secrets.VITE_GEMINI_API_KEY }}
+
+      - name: Check Apps Script deployment and recovery
+        run: npm run script:test

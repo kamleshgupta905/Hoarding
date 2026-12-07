@@ -19,7 +19,10 @@
     "electron:release": "cross-env ELECTRON_BUILD=true vite build && electron-builder --win --x64 --publish always",
     "google:connect": "node scripts/google-connect.js",
     "google:test": "node scripts/test-google-services.js",
-    "script:push": "node scripts/appscript-sync.js push",
+    "script:push": "node scripts/apps-script-deploy.mjs --deploy",
+    "script:check": "node scripts/apps-script-deploy.mjs",
+    "script:setup": "node scripts/apps-script-setup.mjs",
+    "script:test": "node --test scripts/apps-script-deploy.checks.mjs",
     "script:pull": "node scripts/appscript-sync.js pull",
     "prune:vercel": "node scripts/prune-vercel-deployments.js",
     "test:arch": "node scripts/verify-architecture.js"
