@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {authUrl, receiveCode, SCOPES} from './apps-script-setup.mjs';
-import {deploy, encryptBackup, fingerprint, healthCheck, mergeFiles, refreshAccess} from './apps-script-deploy.mjs';
+import {confirmDeployment, deploy, encryptBackup, fingerprint, healthCheck, mergeFiles, refreshAccess} from './apps-script-deploy.mjs';
 
 const config = {scriptId: 'project', deploymentId: 'existing'};
 const code = source => ({name: 'Code', type: 'SERVER_JS', source});
@@ -162,4 +162,17 @@ test('OAuth callback rejects invalid state before accepting the code', async () 
 
 test('refresh failures do not expose credentials or raw Google responses', async () => {
   await assert.rejects(refreshAccess({client_id: 'private', client_secret: 'private', refresh_token: 'private'}, async () => ({ok: false, status: 400, json: async () => ({error: 'invalid_grant', error_description: 'private'})})), error => error.message.includes('invalid_grant') && !error.message.includes('private'));
+});
+
+test('deployment verification waits for stale Google metadata to converge', async () => {
+  let reads = 0;
+  const actual = await confirmDeployment(async () => ({deploymentConfig: {versionNumber: ++reads < 3 ? 153 : 160}}), config, 160, async () => {});
+  assert.equal(reads, 3);
+  assert.equal(actual.deploymentConfig.versionNumber, 160);
+});
+
+test('deployment verification fails with expected and actual versions after bounded retries', async () => {
+  let reads = 0;
+  await assert.rejects(confirmDeployment(async () => {reads++; return {deploymentConfig: {versionNumber: 153}};}, config, 160, async () => {}), /expected 160, received 153/);
+  assert.equal(reads, 8);
 });

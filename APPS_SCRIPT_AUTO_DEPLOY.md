@@ -14,7 +14,9 @@ npm run script:setup -- "C:\path\to\client_secret_downloaded.json" --github
 
 Complete Google sign-in and consent in your own browser. Setup requests only Apps Script project and deployment scopes. It checks the project/deployment before saving the credentials as GitHub Actions secrets `GOOGLE_APPS_SCRIPT_OAUTH` and `APPS_SCRIPT_BACKUP_KEY`. The GitHub CLI must be signed in with permission to manage this repository's secrets. Credentials and the recovery key stay in the ignored `.apps-script-sync` folder locally; they must never be committed. Setup can resume with `npm run script:setup -- --reuse --github`.
 
-For unattended use, the OAuth consent app must have publishing status **In production**, rather than **Testing**. Google issues seven-day refresh tokens for testing apps requesting these scopes. After changing the publishing status, run setup again to obtain a fresh token. Revoking the connection or removing account access will require reconnecting.
+For an account used only by its owner, prefer a separate **Personal mode** project through [Google's Personal mode onboarding](https://console.cloud.google.com/auth/overview/personal). Select Desktop app and name the client `Hoarding GitHub Deploy`. Personal mode is bound to the creator's Google Account and does not have the seven-day test-token expiration or require app verification. Complete the Google policy agreement yourself, download the client JSON and enable the Apps Script API in this new project. Keep the existing Apps Script project and deployment IDs unchanged; the new Cloud project supplies OAuth credentials only.
+
+If using an External OAuth project, its publishing status must be **In production**, rather than **Testing**, for unattended use. Google issues seven-day refresh tokens for testing apps requesting these scopes. After changing the publishing status or selecting a new Personal client, run setup again to obtain a fresh token and update GitHub Secrets. Revoking the connection or removing account access will require reconnecting. Existing External projects cannot be converted to Personal mode.
 
 ## Deployment safeguards
 

@@ -86,6 +86,16 @@ export async function healthCheck(url, fetcher = fetch, sleep = delay) {
   throw new Error('Deployed web app health check failed.');
 }
 
+export async function confirmDeployment(api, config, expectedVersion, sleep = delay) {
+  let actual;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    actual = await api('/deployments/' + config.deploymentId);
+    if (actual.deploymentConfig?.versionNumber === expectedVersion) return actual;
+    if (attempt < 7) await sleep(2000);
+  }
+  throw new Error('Deployment version read-back failed: expected ' + expectedVersion + ', received ' + actual.deploymentConfig?.versionNumber + '.');
+}
+
 export async function deploy({config, managed, api, backup, health, revision = 'manual', apply = false}) {
   const original = await api('/content');
   const previous = await api('/deployments/' + config.deploymentId);
@@ -121,8 +131,8 @@ export async function deploy({config, managed, api, backup, health, revision = '
     if (JSON.stringify(latest.deploymentConfig) !== JSON.stringify(previous.deploymentConfig)) throw new Error('Deployment changed while version was being created.');
     deploymentAttempted = true;
     await api('/deployments/' + config.deploymentId, 'PUT', {deploymentConfig: {...previous.deploymentConfig, versionNumber: nextVersion, description: ('GitHub ' + revision).slice(0, 256)}});
-    const confirmed = await api('/deployments/' + config.deploymentId);
-    if (confirmed.deploymentConfig.versionNumber !== nextVersion || webUrl(confirmed, config) !== url) throw new Error('Deployment verification failed.');
+    const confirmed = await confirmDeployment(api, config, nextVersion);
+    if (webUrl(confirmed, config) !== url) throw new Error('Deployment URL changed unexpectedly.');
     await health(url);
     return {status: 'deployed', previousVersion: previous.deploymentConfig.versionNumber, version: nextVersion, url};
   } catch (error) {
@@ -133,7 +143,7 @@ export async function deploy({config, managed, api, backup, health, revision = '
         const actual = await api('/deployments/' + config.deploymentId);
         if (actual.deploymentConfig.versionNumber === nextVersion) {
           await api('/deployments/' + config.deploymentId, 'PUT', {deploymentConfig: previous.deploymentConfig});
-          const restored = await api('/deployments/' + config.deploymentId);
+          const restored = await confirmDeployment(api, config, previous.deploymentConfig.versionNumber);
           if (JSON.stringify(restored.deploymentConfig) !== JSON.stringify(previous.deploymentConfig)) throw new Error('Rollback verification failed');
         } else if (JSON.stringify(actual.deploymentConfig) !== JSON.stringify(previous.deploymentConfig)) throw new Error('Deployment was changed externally');
       } catch { failures.push('live deployment'); }
