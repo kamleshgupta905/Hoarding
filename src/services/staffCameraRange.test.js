@@ -4,25 +4,53 @@ import { expect, it, vi } from 'vitest';
 
 const source = fs.readFileSync(new URL('../../google_apps_script/Code.gs', import.meta.url), 'utf8');
 
+function fakeSheet(rows) {
+    return {
+        appendRow: vi.fn(row => rows.push([...row])),
+        getDataRange: () => ({ getValues: () => rows.map(row => [...row]) }),
+        getLastColumn: () => rows[0].length,
+        getLastRow: () => rows.length,
+        getMaxColumns: () => 40,
+        getRange: (row, column, height, width) => ({
+            getValues: () => Array.from({ length: height }, (_, i) =>
+                Array.from({ length: width }, (_, j) => rows[row - 1 + i]?.[column - 1 + j] ?? '')),
+            setValues: values => values.forEach((line, i) => line.forEach((value, j) => {
+                rows[row - 1 + i][column - 1 + j] = value;
+            })),
+        }),
+    };
+}
+
 function fixture(rows) {
     const values = new Map();
-    const appendRow = vi.fn();
+    const sites = rows.map(row => [...row]);
+    const staff = [];
+    const masterSheet = fakeSheet(sites);
+    const releaseLock = vi.fn();
     const upload = vi.fn(() => 'https://example.com/staff.jpg');
     const context = vm.createContext({
         console,
         PropertiesService: { getScriptProperties: () => ({
             getProperty: key => values.get(key),
             setProperty: (key, value) => values.set(key, value),
+            setProperties: properties => Object.entries(properties).forEach(([key, value]) => values.set(key, value)),
         }) },
         CacheService: { getScriptCache: () => ({ get: key => key === 'session:valid-test-admin' ? 'test-admin' : null }) },
-        SpreadsheetApp: { getActiveSpreadsheet: () => ({
-            getSheetByName: () => ({ getDataRange: () => ({ getValues: () => rows }) }),
-        }) },
+        LockService: { getScriptLock: () => ({ waitLock: vi.fn(), releaseLock }) },
+        SpreadsheetApp: {
+            flush: vi.fn(),
+            getActiveSpreadsheet: () => ({ getSheetByName: () => masterSheet }),
+        },
     });
     vm.runInContext(source, context);
     context.res = value => value;
+    context.parseTextOutput_ = value => value;
+    context.logDebug = vi.fn();
     context.uploadImageToDrive = upload;
-    context.getStaffUploadsSheet = () => ({ appendRow });
+    staff.push([...context.STAFF_UPLOAD_HEADERS]);
+    const staffSheet = fakeSheet(staff);
+    context.getStaffUploadsSheet = () => staffSheet;
+    const post = payload => context.doPost({ postData: { contents: JSON.stringify(payload) } });
     return {
         read: () => context.doGet({ parameter: { action: 'staffCameraRange' } }),
         set: (limitEnabled, sessionToken) => context.doPost({
@@ -31,7 +59,13 @@ function fixture(rows) {
         capture: (latitude, extra = {}) => context.staffUploadPhoto({
             clientUploadId: 'fixture', latitude, longitude: 0, accuracy: 8, status: 'REVIEW_REQUIRED', ...extra,
         }),
-        upload, appendRow,
+        settings: (setting, enabled, sessionToken = 'valid-test-admin') =>
+            post({ action: 'setStaffCameraSettings', setting, enabled, sessionToken }),
+        book: (details, sessionToken = 'valid-test-admin') =>
+            post({ action: 'bookStaffPhoto', uploadId: 'fixture', ...details, sessionToken }),
+        photoFeed: (sessionToken = 'valid-test-admin') => context.doGet({ parameter: { action: 'photoModeUploads', sessionToken } }),
+        reviewFeed: () => context.doGet({ parameter: { action: 'staffUploads', sessionToken: 'valid-test-admin' } }),
+        sites, masterSheet, upload, appendRow: staffSheet.appendRow,
     };
 }
 
@@ -72,4 +106,65 @@ it('ignores deleted sites while looking for a registered hoarding in range', () 
     const app = fixture([inventory[0], ['Deleted site', '0,0', '2026-12-07'], ['Live site', '0.01,0', '']]);
     expect(app.capture(0).success).toBe(false);
     expect(app.upload).not.toHaveBeenCalled();
+});
+
+it('saves the independent camera switches and rejects photos while inactive', () => {
+    const app = fixture(inventory);
+    expect(app.read()).toMatchObject({ active: true, limitEnabled: true, photoMode: false });
+    expect(app.settings('active', false, '')).toMatchObject({ success: false });
+    expect(app.settings('active', 'false')).toMatchObject({ success: false });
+    expect(app.settings('active', false)).toMatchObject({ active: false, limitEnabled: true, photoMode: false });
+    expect(app.capture(0)).toMatchObject({ success: false, error: expect.stringContaining('disabled') });
+    expect(app.upload).not.toHaveBeenCalled();
+    expect(app.settings('active', true)).toMatchObject({ active: true, limitEnabled: true, photoMode: false });
+    expect(app.capture(0).success).toBe(true);
+});
+
+it('routes distant GPS photos to Photo Mode without disabling the regular range', () => {
+    const app = fixture(inventory);
+    const far = northOfSite(900);
+    expect(app.capture(far, { captureMode: 'photo' }).success).toBe(false);
+    app.settings('photoMode', true);
+    expect(app.capture(null, { captureMode: 'photo' }).success).toBe(false);
+    expect(app.capture(far, { captureMode: 'review' }).success).toBe(false);
+    expect(app.capture(far, { captureMode: 'photo' })).toMatchObject({ success: true, status: 'PHOTO_MODE' });
+    expect(app.photoFeed('').success).toBe(false);
+    expect(app.photoFeed().uploads).toMatchObject([{ Status: 'PHOTO_MODE', Latitude: far }]);
+    expect(app.reviewFeed().uploads).toEqual([]);
+    expect(app.read().limitEnabled).toBe(true);
+    app.settings('active', false);
+    expect(app.capture(far, { captureMode: 'photo' }).success).toBe(false);
+    expect(app.upload).toHaveBeenCalledTimes(1);
+});
+
+it('books a new inventory site from the stored GPS photo exactly once', () => {
+    const originalSite = [...inventory[1], 307];
+    const app = fixture([[...inventory[0], 'SL'], originalSite]);
+    app.settings('photoMode', true);
+    const far = northOfSite(900);
+    app.capture(far, { captureMode: 'photo' });
+    const details = {
+        siteName: 'New East Junction', city: 'Meerut', locality: 'East', width: '20', height: '10',
+        media: 'Unipole', lighting: 'Front Lit', facing: 'North', rent: '12000.50', client: 'Test Client',
+        start: '2026-12-08', end: '2026-12-31',
+    };
+    expect(app.book(details, '').success).toBe(false);
+    expect(app.book({ ...details, end: '2026-12-07' }).success).toBe(false);
+    expect(app.book({ ...details, end: '2026-12-32' }).success).toBe(false);
+    expect(app.book({ ...details, width: '-20' }).success).toBe(false);
+    expect(app.masterSheet.appendRow).not.toHaveBeenCalled();
+    const saved = app.book(details);
+    expect(saved).toMatchObject({ success: true, siteId: 'PHOTO-fixture', site: {
+        Location: details.siteName, _SiteID: 'PHOTO-fixture', SL: 308, STATUS: 'Booked', BookedBy: details.client,
+        ImageURL: 'https://example.com/staff.jpg', Latitude: String(far), Longitude: '0',
+        'Lat-Long': far + ', 0', BookingStart: details.start, BookingEnd: details.end,
+        Width: 20, Height: 10, 'Total SQ.ft': 200, Media: 'Unipole', Type: 'Front Lit',
+    } });
+    expect(JSON.parse(saved.site.BookingSchedule)[0]).toMatchObject({ client: details.client, start: details.start, end: details.end });
+    expect(app.book({ ...details, siteName: 'Retry from another desktop' })).toMatchObject({
+        success: true, siteName: details.siteName,
+    });
+    expect(app.masterSheet.appendRow).toHaveBeenCalledTimes(1);
+    expect(app.sites[1]).toEqual(originalSite);
+    expect(app.photoFeed().uploads).toMatchObject([{ Status: 'PHOTO_MODE_BOOKED', ApprovedSite: details.siteName }]);
 });

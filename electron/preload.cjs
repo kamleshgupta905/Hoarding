@@ -45,5 +45,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
     openLogFolder: () => ipcRenderer.invoke('open-log-folder'),
     logEvent: (level, message, meta) => ipcRenderer.send('log-app-event', { level, message, meta }),
+    getStaffCameraData: (params) => ipcRenderer.invoke('get-staff-camera-data', params),
     postAppsScript: (params) => ipcRenderer.invoke('post-apps-script', params),
 });

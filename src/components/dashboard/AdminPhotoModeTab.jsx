@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarDays, Camera, MapPin, RefreshCw, X } from 'lucide-react';
+import { getImageUrl } from '../../services/dataService';
+import { bookPhotoModeSite, fetchPhotoModeUploads, STAFF_CAMERA_REFRESH_MS } from '../../services/staffCameraSettings';
+import './AdminPhotoMode.css';
+
+const siteFields = [
+    ['siteName', 'Site name', true],
+    ['city', 'City', true],
+    ['locality', 'Area / locality'],
+    ['width', 'Width (ft)', false, 'number'],
+    ['height', 'Height (ft)', false, 'number'],
+    ['media', 'Site type'],
+    ['lighting', 'Lighting'],
+    ['facing', 'Facing'],
+    ['rent', 'Monthly rent (₹)', false, 'number'],
+];
+const bookingFields = [
+    ['client', 'Client name', true],
+    ['start', 'Start date', true, 'date'],
+    ['end', 'End date', true, 'date'],
+];
+
+function BookingForm({ upload, onClose, onBooked }) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [start, setStart] = useState('');
+    const dialog = useRef(null);
+
+    useEffect(() => {
+        const element = dialog.current;
+        element.showModal();
+        return () => element.close();
+    }, []);
+
+    const submit = async event => {
+        event.preventDefault();
+        if (busy) return;
+        const details = Object.fromEntries(new FormData(event.currentTarget));
+        if (details.start > details.end) {
+            setError('End date must be on or after the start date.');
+            return;
+        }
+        setBusy(true);
+        setError('');
+        try {
+            const result = await bookPhotoModeSite(upload.UploadId, details);
+            onBooked(result);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const field = ([name, label, required, type = 'text']) => (
+        <label key={name}>
+            {label}
+            <input name={name} type={type} required={required} maxLength={type === 'text' ? 150 : undefined}
+                min={name === 'end' ? start || undefined : type === 'number' ? (name === 'rent' ? '0' : '0.01') : undefined}
+                step={type === 'number' ? '0.01' : undefined}
+                onChange={name === 'start' ? event => setStart(event.target.value) : undefined} />
+        </label>
+    );
+
+    return (
+        <dialog ref={dialog} className="admin-photo-dialog" aria-labelledby="book-photo-title"
+            onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+            <form onSubmit={submit}>
+                <header>
+                    <h3 id="book-photo-title">Book a new site</h3>
+                    <button type="button" aria-label="Close booking" className="admin-photo-close" disabled={busy} onClick={onClose}><X size={19} /></button>
+                </header>
+                <div className="admin-photo-form-content">
+                    <img className="admin-photo-form-image" src={getImageUrl(upload)} alt="Staff photo for the new site" />
+                    <div className="admin-photo-gps"><MapPin size={15} /> {upload.Latitude}, {upload.Longitude}</div>
+                    <fieldset disabled={busy}>
+                        <legend>Site details</legend>
+                        <div className="admin-photo-fields">{siteFields.map(field)}</div>
+                    </fieldset>
+                    <fieldset disabled={busy}>
+                        <legend>Booking details</legend>
+                        <div className="admin-photo-fields">{bookingFields.map(field)}</div>
+                    </fieldset>
+                </div>
+                <footer>
+                    {error && <p role="alert" className="admin-photo-error">{error}</p>}
+                    <button type="submit" className="btn-primary-admin" disabled={busy}>
+                        <CalendarDays size={16} /> {busy ? 'Saving booking…' : 'Create site & book'}
+                    </button>
+                </footer>
+            </form>
+        </dialog>
+    );
+}
+
+export default function AdminPhotoModeTab({ onSiteBooked, onPreviewPhoto }) {
+    const [uploads, setUploads] = useState(null);
+    const [selected, setSelected] = useState(null);
+    const [error, setError] = useState('');
+    const [bookedNotice, setBookedNotice] = useState('');
+    const requestId = useRef(0);
+    const refreshing = useRef(false);
+
+    const refresh = useCallback(async () => {
+        if (refreshing.current || document.hidden) return;
+        refreshing.current = true;
+        const id = ++requestId.current;
+        try {
+            const list = await fetchPhotoModeUploads();
+            if (id === requestId.current) {
+                setUploads(list);
+                setError('');
+            }
+        } catch (err) {
+            if (id === requestId.current) setError(err.message);
+        } finally {
+            refreshing.current = false;
+        }
+    }, []);
+
+    useEffect(() => {
+        refresh();
+        const timer = window.setInterval(refresh, STAFF_CAMERA_REFRESH_MS);
+        document.addEventListener('visibilitychange', refresh);
+        window.addEventListener('online', refresh);
+        return () => {
+            requestId.current += 1;
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', refresh);
+            window.removeEventListener('online', refresh);
+        };
+    }, [refresh]);
+
+    const handleBooked = result => {
+        const id = selected.UploadId;
+        requestId.current += 1;
+        setUploads(current => current.map(upload => upload.UploadId === id
+            ? { ...upload, Status: 'PHOTO_MODE_BOOKED', ApprovedSite: result.siteName }
+            : upload));
+        setBookedNotice(result.siteName + ' booked and added to inventory.');
+        setSelected(null);
+        onSiteBooked(result);
+    };
+
+    const captureTime = upload => {
+        const date = new Date(upload.CapturedAt || upload.ReceivedAt);
+        return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('en-IN', {
+            dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+        });
+    };
+
+    return (
+        <section className="admin-photo-mode">
+            <header className="admin-photo-heading">
+                <div>
+                    <h2>Photo Mode</h2>
+                    <p>Use a staff GPS photo to create and book a new hoarding site.</p>
+                </div>
+                <button type="button" className="admin-photo-refresh" onClick={refresh}><RefreshCw size={16} /> Refresh</button>
+            </header>
+            {error && <p role="alert" className="admin-photo-error">{error}</p>}
+            {bookedNotice && <p role="status" className="admin-photo-success">{bookedNotice}</p>}
+            {!uploads && !error && <p role="status">Loading staff photos…</p>}
+            {uploads?.length === 0 && <div className="admin-photo-empty"><Camera size={25} /><p>Waiting for staff photos. Turn on Photo Mode in Settings to send new photos here.</p></div>}
+            <div className="admin-photo-grid">
+                {uploads?.map(upload => {
+                    const booked = upload.Status === 'PHOTO_MODE_BOOKED';
+                    return (
+                        <article key={upload.UploadId} className="admin-photo-card">
+                            <button type="button" className="admin-photo-preview" aria-label="Open staff photo"
+                                onClick={() => onPreviewPhoto(upload)}>
+                                <img src={getImageUrl(upload)} alt="GPS-stamped staff photo" loading="lazy" />
+                            </button>
+                            <div className="admin-photo-details">
+                                <strong>{booked ? upload.ApprovedSite : 'New site photo'}</strong>
+                                <time>{captureTime(upload)}</time>
+                                <span><MapPin size={14} /> {upload.Latitude}, {upload.Longitude}</span>
+                                {booked
+                                    ? <span className="admin-photo-success">Booked</span>
+                                    : <button type="button" className="btn-primary-admin" onClick={() => setSelected(upload)}>
+                                        <CalendarDays size={16} /> Book new site
+                                    </button>}
+                            </div>
+                        </article>
+                    );
+                })}
+            </div>
+            {selected && <BookingForm upload={selected} onClose={() => setSelected(null)} onBooked={handleBooked} />}
+        </section>
+    );
+}

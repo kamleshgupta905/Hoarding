@@ -1243,3 +1243,16 @@
 .staff-queue-dialog li { padding: 8px 0; }
 .staff-queue-dialog time { display: block; font-size: .83rem; color: #b8d0c2; }
 .staff-queue-dialog button:disabled { opacity: .6; }
+
+.staff-photo-mode-label {
+    position: absolute;
+    z-index: 4;
+    top: calc(env(safe-area-inset-top, 0px) + 66px);
+    left: 14px;
+    border-radius: 999px;
+    background: #0f766e;
+    color: white;
+    padding: 6px 10px;
+    font-size: .75rem;
+    font-weight: 700;
+}

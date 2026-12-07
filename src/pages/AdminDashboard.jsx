@@ -16,7 +16,7 @@ import {
 import { verifyDailyFacing } from '../services/dailyFacingVerification';
 import { fetchStaffRelease, STAFF_APK_URL, freshStaffDownloadUrl } from '../services/staffRelease';
 import { analyzeHoardingImage, extractSiteCoordinates, generateVisualLandmarksWithGemini, resolveTwinSiteFacingWithGemini } from '../services/aiService';
-import { saveInventoryEdit, fetchHoardings, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
+import { saveInventoryEdit, fetchHoardings, normalizeHoarding, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
 import { publishRealtimeMutation } from '../services/firebaseService';
 import { generateMasterMediaPlanPptx } from '../services/presentationService';
 import ImageLightbox from '../components/ImageLightbox';
@@ -44,6 +44,7 @@ import SystemGuide from './SystemGuide';
 import krishnaAvatar from '../assets/krishna_avatar.jpg';
 import './AdminDashboard.css';
 import GeoRadiusSelector from '../components/dashboard/GeoRadiusSelector';
+import AdminPhotoModeTab from '../components/dashboard/AdminPhotoModeTab';
 import AdminSettingsModal from '../components/dashboard/AdminSettingsModal';
 import AdminSheetEditorTab from '../components/dashboard/AdminSheetEditorTab';
 import AdminAiToolsTab from '../components/dashboard/AdminAiToolsTab';
@@ -6990,6 +6991,10 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                         <span>Review</span>
                         {reviewQueue.length > 0 && <span className="badge-new badge-count">{reviewQueue.length}</span>}
                     </button>
+                    <button className={`nav-item ${activeTab === 'photo-mode' ? 'active' : ''}`} onClick={() => setActiveTab('photo-mode')}>
+                        <Camera size={18} />
+                        <span>Photo Mode</span>
+                    </button>
                     <button className={`nav-item ${activeTab === 'clients' ? 'active' : ''}`} onClick={() => setActiveTab('clients')}>
                         <Users size={18} />
                         <span>Clients & Booking</span>
@@ -8359,6 +8364,24 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                         handleConfirmAndSync={handleConfirmAndSync}
                         toggleDailyCardExpand={toggleDailyCardExpand}
                         navigate={navigate}
+                    />
+                )}
+
+                {activeTab === 'photo-mode' && (
+                    <AdminPhotoModeTab
+                        onPreviewPhoto={upload => setPreviewHoarding({ ...upload, Location: 'Photo Mode' })}
+                        onSiteBooked={({ site, siteId }) => {
+                            const normalized = normalizeHoarding(site);
+                            setHoardings(previous => previous.some(item => item._SiteID === siteId)
+                                ? previous.map(item => item._SiteID === siteId ? normalized : item)
+                                : [...previous, normalized]);
+                            publishRealtimeMutation({
+                                action: 'ADD_HOARDING',
+                                siteId,
+                                keys: getSiteBookingKeys(normalized),
+                                fields: normalized,
+                            }).catch(() => {});
+                        }}
                     />
                 )}
 

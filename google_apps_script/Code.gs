@@ -25,6 +25,8 @@ var CONFIG = {
   STAFF_MAX_AUTO_ACCURACY_METERS: 50,
   STAFF_REVIEW_RADIUS_METERS: 500,
   STAFF_CAPTURE_RADIUS_METERS: 300,
+  STAFF_CAMERA_ACTIVE_PROPERTY: 'ADH_STAFF_CAMERA_ACTIVE',
+  STAFF_PHOTO_MODE_PROPERTY: 'ADH_STAFF_PHOTO_MODE',
   STAFF_CAMERA_RANGE_PROPERTY: 'ADH_STAFF_CAMERA_REQUIRE_300M',
   SESSION_TTL_SECONDS: 21600,
   CHANGE_VERSION_PROPERTY: 'ADH_CHANGE_VERSION'
@@ -57,6 +59,8 @@ var POST_ADMIN_ACTIONS = {
   changeAdminPassword: true,
   setGroqFallbackKey: true,
   setStaffCameraRange: true,
+  setStaffCameraSettings: true,
+  bookStaffPhoto: true,
   previewExcelImport: true,
   approveExcelImport: true,
   uploadPptAndProcess: true,
@@ -86,6 +90,7 @@ var GET_ADMIN_ACTIONS = {
   excelImportPreview: true,
   fileJobStatus: true,
   staffUploads: true,
+  photoModeUploads: true,
   staffLinkToken: true,
   pullChanges: true,
   operationStatus: true
@@ -134,6 +139,8 @@ function doPost(e) {
       PropertiesService.getScriptProperties().setProperty(CONFIG.STAFF_CAMERA_RANGE_PROPERTY, String(p.limitEnabled));
       return res({ success: true, limitEnabled: p.limitEnabled });
     }
+    if (p.action === 'setStaffCameraSettings') return setStaffCameraSettings_(p);
+    if (p.action === 'bookStaffPhoto') return bookStaffPhoto_(p);
     if (p.action === 'setGeminiApiKey') return setGeminiApiKey_(p);
     if (p.action === 'geminiVision') return callGeminiVisionProxy_(p);
     if (p.action === 'previewExcelImport') return previewExcelImport(p);
@@ -212,10 +219,10 @@ function doGet(e) {
   if (action === 'getVersion') return getChangeVersion_();
   if (action === 'pullChanges') return pullChanges_(e.parameter.since, e.parameter.sessionToken);
   if (action === 'syncHealth') return syncHealth_();
-  if (action === 'staffCameraRange') return res({ success: true, limitEnabled: staffCameraRangeEnabled_() });
+  if (action === 'staffCameraRange') return res(staffCameraSettings_());
   if (action === 'staffLinkToken') return getStaffLinkToken_(e.parameter.sessionToken);
   if (action === 'staffUploadStatus') return getStaffUploadStatus_(e.parameter.clientUploadId, e.parameter.staffToken);
-  if (action === 'staffUploads') return getStaffUploads();
+  if (action === 'staffUploads' || action === 'photoModeUploads') return getStaffUploads(action === 'photoModeUploads');
   if (action === 'sheetGrid') return isValidAdminSession_(e.parameter.sessionToken) ? getSheetGrid() : res({ success: false, error: 'Authentication required.' });
   if (action === 'excelImportPreview') return isValidAdminSession_(e.parameter.sessionToken) ? getExcelImportPreview(e.parameter.token) : res({ success: false, error: 'Authentication required.' });
   if (action === 'fileJobStatus') return isValidAdminSession_(e.parameter.sessionToken) ? getFileJobStatus_(e.parameter.token) : res({ success: false, error: 'Authentication required.' });
@@ -1260,8 +1267,27 @@ function distanceMeters(lat1, lng1, lat2, lng2) {
   return earthRadius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function staffCameraRangeEnabled_() {
-  return PropertiesService.getScriptProperties().getProperty(CONFIG.STAFF_CAMERA_RANGE_PROPERTY) !== 'false';
+function staffCameraSettings_() {
+  var properties = PropertiesService.getScriptProperties();
+  return {
+    success: true,
+    limitEnabled: properties.getProperty(CONFIG.STAFF_CAMERA_RANGE_PROPERTY) !== 'false',
+    active: properties.getProperty(CONFIG.STAFF_CAMERA_ACTIVE_PROPERTY) !== 'false',
+    photoMode: properties.getProperty(CONFIG.STAFF_PHOTO_MODE_PROPERTY) === 'true'
+  };
+}
+
+function setStaffCameraSettings_(data) {
+  var keys = {
+    limitEnabled: CONFIG.STAFF_CAMERA_RANGE_PROPERTY,
+    active: CONFIG.STAFF_CAMERA_ACTIVE_PROPERTY,
+    photoMode: CONFIG.STAFF_PHOTO_MODE_PROPERTY
+  };
+  if (!Object.prototype.hasOwnProperty.call(keys, data.setting) || typeof data.enabled !== 'boolean') {
+    return res({ success: false, error: 'Invalid staff camera setting.' });
+  }
+  PropertiesService.getScriptProperties().setProperty(keys[data.setting], String(data.enabled));
+  return res(staffCameraSettings_());
 }
 
 function validStaffCoordinates_(latitude, longitude) {
@@ -1483,13 +1509,32 @@ function updateSitePhotoFromStaff(siteName, imageUrl, historyOnly, siteStatus, v
 }
 
 function staffUploadPhoto(data) {
+  var settings = staffCameraSettings_();
+  if (!settings.active) return res({ success: false, error: 'Staff Camera has been disabled by the admin.' });
   var latitude = toNumber(data.latitude);
   var longitude = toNumber(data.longitude);
   var accuracy = toNumber(data.accuracy);
   if (!validStaffCoordinates_(latitude, longitude)) {
     return res({ success: false, error: 'A valid GPS location is required for staff photos.' });
   }
-  var limitEnabled = staffCameraRangeEnabled_();
+  if (data.captureMode === 'photo' && !settings.photoMode) {
+    return res({ success: false, error: 'Photo Mode is off. This saved photo can sync when Photo Mode is enabled again.' });
+  }
+  var photoMode = settings.photoMode && data.captureMode !== 'review';
+  if (photoMode) {
+    var photoUrl = uploadImageToDrive({
+      fileData: data.fileData, mimeType: data.mimeType || 'image/jpeg', siteName: 'Photo_Mode'
+    });
+    if (!photoUrl) return res({ success: false, error: 'Photo upload failed.' });
+    var photoId = String(data.clientUploadId || data.uploadId || '').trim() || Utilities.getUuid();
+    var now = new Date().toISOString();
+    getStaffUploadsSheet().appendRow([
+      photoId, data.capturedAt || now, now, latitude, longitude, photoUrl,
+      'PHOTO_MODE', '', '', '[]', 'PHOTO_MODE', '', '', '', data.orientationNormalized ? 'TRUE' : ''
+    ]);
+    return res({ success: true, uploadId: photoId, status: 'PHOTO_MODE' });
+  }
+  var limitEnabled = settings.limitEnabled;
   var nearby = findNearbyHoardings(latitude, longitude,
     limitEnabled ? CONFIG.STAFF_CAPTURE_RADIUS_METERS : CONFIG.STAFF_REVIEW_RADIUS_METERS);
   if (limitEnabled && !nearby.length) {
@@ -1589,6 +1634,18 @@ function staffUploadPhoto(data) {
 }
 
 function reviewStaffUpload(data) {
+  // A rejected row shifts every later upload, including one being booked.
+  if (data.reviewAction !== 'reject') return reviewStaffUploadRow_(data);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    return reviewStaffUploadRow_(data);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function reviewStaffUploadRow_(data) {
   var sheet = getStaffUploadsSheet();
   var values = sheet.getDataRange().getValues();
   var headers = values[0];
@@ -1635,6 +1692,9 @@ function reviewStaffUpload(data) {
     return res({ success: false, error: 'Upload not found' });
   }
 
+  if (String(values[rowIndex - 1][idxStatus]).indexOf('PHOTO_MODE') === 0) {
+    return res({ success: false, error: 'Open Photo Mode to manage this photo.' });
+  }
   var action = data.reviewAction;
   var siteName = String(data.siteName || '').trim();
   var previousImage = '';
@@ -1688,7 +1748,7 @@ function reviewStaffUpload(data) {
   return res({ success: true, imageUrl: imageUrl || '' });
 }
 
-function getStaffUploads() {
+function getStaffUploads(photoMode) {
   var values = getStaffUploadsSheet().getDataRange().getValues();
   if (values.length <= 1) return res({ success: true, uploads: [] });
   var headers = values[0];
@@ -1699,7 +1759,16 @@ function getStaffUploads() {
     return item;
   });
   uploads.reverse();
-  return res({ success: true, uploads: uploads.slice(0, 250) });
+  if (!photoMode) {
+    return res({ success: true, uploads: uploads.filter(function(item) {
+      return String(item.Status).indexOf('PHOTO_MODE') !== 0;
+    }).slice(0, 250) });
+  }
+  return res({ success: true, uploads: uploads.filter(function(item) {
+    return item.Status === 'PHOTO_MODE';
+  }).concat(uploads.filter(function(item) {
+    return item.Status === 'PHOTO_MODE_BOOKED';
+  })) });
 }
 
 /* ================= PIPE ================= */
@@ -2507,7 +2576,128 @@ function deleteHistoryItem(data) {
   }
 }
 
-function addHoardingDetails(data) {
+function bookStaffPhoto_(data) {
+  var uploadId = String(data.uploadId || '').trim();
+  if (!/^[a-z0-9-]{1,90}$/i.test(uploadId)) return res({ success: false, error: 'A Photo Mode upload is required.' });
+  var siteId = 'PHOTO-' + uploadId;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var uploads = getStaffUploadsSheet();
+    var rows = uploads.getDataRange().getValues();
+    var headers = rows[0];
+    var idIndex = headers.indexOf('UploadId');
+    var rowIndex = rows.findIndex(function(row, index) { return index > 0 && String(row[idIndex]) === uploadId; });
+    var statusIndex = headers.indexOf('Status');
+    var row = rows[rowIndex];
+    if (!row || ['PHOTO_MODE', 'PHOTO_MODE_BOOKED'].indexOf(row[statusIndex]) === -1) {
+      return res({ success: false, error: 'Photo Mode upload not found.' });
+    }
+    var site = findSiteRowById_(siteId);
+    var deletedSite = site && site.values[site.headers.indexOf('_DeletedAt')];
+    if (deletedSite || (row[statusIndex] === 'PHOTO_MODE_BOOKED' && !site)) {
+      return res({ success: false, error: 'This photo was already booked.' });
+    }
+    if (!site) {
+      var siteName = String(data.siteName || '').trim();
+      var city = String(data.city || '').trim();
+      var client = String(data.client || '').trim();
+      var start = String(data.start || '');
+      var end = String(data.end || '');
+      if (!siteName || !city || !client || !isBookingDate_(start) || !isBookingDate_(end) || start > end) {
+        return res({ success: false, error: 'Enter site, city, client and valid booking dates in order.' });
+      }
+      var latitude = toNumber(row[headers.indexOf('Latitude')]);
+      var longitude = toNumber(row[headers.indexOf('Longitude')]);
+      var imageUrl = String(row[headers.indexOf('ImageURL')] || '');
+      if (!validStaffCoordinates_(latitude, longitude) || !imageUrl) {
+        return res({ success: false, error: 'This photo needs a saved image and valid GPS coordinates.' });
+      }
+      var master = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+      if (!master) return res({ success: false, error: 'Hoardings inventory is unavailable.' });
+      var requiredHeaders = [
+        ['_SiteID'], ['_RowVersion'], ['_UpdatedAt'], ['_DeletedAt'], ['_LastOperationID'],
+        ['BookedBy'], ['BookingStart'], ['BookingEnd'], ['BookingSchedule'], ['STATUS'],
+        ['ImageURL'], ['Locality Site Location', 'Location', 'Site Name'], ['City'], ['Locality', 'Area'],
+        ['Width'], ['Height'], ['Qty', 'Units'], ['Total SQ.ft', 'Area Sq Ft'],
+        ['Media', 'Type of Site (Unipole/Billboard)'],
+        ['Type', 'Media Format (Front Lit / Back Lit / Non Lit)', 'Media Format'],
+        ['Facing', 'Traffic View'], ['Avg Monthly Cost (INR)', 'Rental Per Month', 'Price'],
+        ['Latitude'], ['Longitude']
+      ];
+      var masterHeaders = getAllHeaders(master).filter(function(header) { return String(header).trim(); });
+      var existingNames = masterHeaders.map(cleanFull);
+      var newHeaders = requiredHeaders.filter(function(group) {
+        return !group.some(function(name) { return existingNames.indexOf(cleanFull(name)) !== -1; });
+      }).map(function(group) { return group[0]; });
+      if (newHeaders.length) {
+        var lastColumn = master.getLastColumn();
+        if (lastColumn + newHeaders.length > master.getMaxColumns()) {
+          master.insertColumnsAfter(master.getMaxColumns(), lastColumn + newHeaders.length - master.getMaxColumns());
+        }
+        master.getRange(1, lastColumn + 1, 1, newHeaders.length).setValues([newHeaders]);
+      }
+      var locality = String(data.locality || '').trim();
+      var width = String(data.width || '').trim();
+      var height = String(data.height || '').trim();
+      var media = String(data.media || '').trim();
+      var lighting = String(data.lighting || '').trim();
+      if ([width, height].some(function(value) { return value && (!/^\d+(\.\d{1,2})?$/.test(value) || !(Number(value) > 0) || !isFinite(Number(value))); })) {
+        return res({ success: false, error: 'Enter a valid width and height in feet.' });
+      }
+      var facing = String(data.facing || '').trim();
+      var rent = String(data.rent || '').trim();
+      if (rent && (!/^\d+(\.\d{1,2})?$/.test(rent) || !isFinite(Number(rent)))) {
+        return res({ success: false, error: 'Enter a valid monthly rate.' });
+      }
+      var fields = {
+        UniqueID: siteId, 'Unique ID': siteId, ID: siteId,
+        'Locality Site Location': siteName, Location: siteName, 'Site Name': siteName,
+        City: city, Locality: locality, Area: locality,
+        Width: width ? Number(width) : '', Height: height ? Number(height) : '', Qty: 1, Units: 1,
+        'Total SQ.ft': width && height ? Math.round(Number(width) * Number(height) * 100) / 100 : '',
+        'Area Sq Ft': width && height ? Math.round(Number(width) * Number(height) * 100) / 100 : '',
+        Media: media, 'Type of Site (Unipole/Billboard)': media,
+        'Media Format': lighting, 'Media Format (Front Lit / Back Lit / Non Lit)': lighting, Type: lighting,
+        Facing: facing, 'Traffic View': facing,
+        'Avg Monthly Cost (INR)': rent, 'Rental Per Month': rent, Price: rent,
+        'Lat-Long': latitude + ', ' + longitude, 'Lat Long (Concatenated)': latitude + ', ' + longitude,
+        Coordinates: latitude + ', ' + longitude, Latitude: String(latitude), Longitude: String(longitude),
+        STATUS: 'Booked', BookedBy: client, BookingStart: start, BookingEnd: end,
+        BookingSchedule: JSON.stringify([{ id: siteId, client: client, start: start, end: end }]),
+        ImageURL: imageUrl
+      };
+      var result = parseTextOutput_(addHoardingDetails({
+        siteId: siteId, siteName: siteName, fields: fields, operationId: siteId, existingPhotoUrl: imageUrl
+      }, true));
+      if (!result.success) return res(result);
+      site = findSiteRowById_(siteId);
+      if (!site) return res({ success: false, error: 'The new site could not be verified.' });
+    }
+    var saved = {};
+    site.headers.forEach(function(header, index) { if (header) saved[header] = site.values[index]; });
+    var savedName = String(saved['Locality Site Location'] || saved.Location || saved['Location '] || saved['Site Name'] || '');
+    if (row[statusIndex] !== 'PHOTO_MODE_BOOKED') {
+      row[statusIndex] = 'PHOTO_MODE_BOOKED';
+      row[headers.indexOf('ApprovedSite')] = savedName;
+      row[headers.indexOf('ReviewedAt')] = new Date().toISOString();
+      bumpChangeVersion_('staff:book-photo', siteId);
+      uploads.getRange(rowIndex + 1, 1, 1, headers.length).setValues([row]);
+      SpreadsheetApp.flush();
+    }
+    return res({ success: true, site: saved, siteId: siteId, siteName: savedName });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function isBookingDate_(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  var date = new Date(value + 'T00:00:00Z');
+  return !isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function addHoardingDetails(data, lockHeld) {
   // ✅ Input Validation
   if (!data || !data.siteName || typeof data.siteName !== 'string') {
     return res({ success: false, error: 'siteName is required and must be a string' });
@@ -2547,6 +2737,14 @@ function addHoardingDetails(data) {
         var sheetKey = cleanFull(headers[i]);
         if (!sheetKey) continue;
 
+        if (data.existingPhotoUrl && /^(sl|slno|sno|srno|serialno)$/.test(sheetKey)) {
+            var serialRows = sheet.getDataRange().getValues().slice(1);
+            newRow[i] = 1 + serialRows.reduce(function(maximum, row) {
+                return Math.max(maximum, Number(row[i]) || 0);
+            }, 0);
+            continue;
+        }
+
         // 🤖 AUTO-FILL S.No.
         if (sheetKey === 'sno' || sheetKey === 'srno' || sheetKey === 'serialno') {
             newRow[i] = sheet.getLastRow(); // Row 2 gets 1, Row 3 gets 2, etc.
@@ -2567,6 +2765,14 @@ function addHoardingDetails(data) {
         }
 
         if (data.fields) {
+            if (data.existingPhotoUrl) {
+                var exactField = Object.keys(data.fields).find(function(key) { return cleanFull(key) === sheetKey; });
+                if (exactField) {
+                    var value = data.fields[exactField] || '';
+                    newRow[i] = typeof value === 'string' && value.charAt(0) === '=' ? "'" + value : value;
+                    continue;
+                }
+            }
             for (var fKey in data.fields) {
                 var fieldKey = cleanFull(fKey);
                 
@@ -2584,10 +2790,12 @@ function addHoardingDetails(data) {
         }
     }
 
+    if (data.existingPhotoUrl && idxImg !== -1) newRow[idxImg] = data.existingPhotoUrl;
+
     // ✅ STEP 1: LockService se race condition prevent karo
     // (Prevents two users adding at the same time and getting wrong row index)
-    var lock = LockService.getScriptLock();
-    lock.waitLock(10000); // Max 10 seconds wait
+    var lock = lockHeld ? null : LockService.getScriptLock();
+    if (lock) lock.waitLock(10000);
     try {
       sheet.appendRow(newRow);
       SpreadsheetApp.flush(); // Force write BEFORE reading last row
@@ -2610,7 +2818,7 @@ function addHoardingDetails(data) {
         logDebug("ADD | No image to upload (fileData: " + (!!data.fileData) + ", idxImg: " + idxImg + ")");
       }
     } finally {
-      lock.releaseLock(); // Always release lock
+      if (lock) lock.releaseLock();
     }
 
     return res({ success: true, message: 'Added successfully' });

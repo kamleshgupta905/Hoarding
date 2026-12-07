@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell, session, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, session, globalShortcut, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
@@ -420,13 +420,26 @@ ipcMain.handle('open-log-folder', async () => {
     }
 });
 
+ipcMain.handle('get-staff-camera-data', async (_event, { action, sessionToken }) => {
+    if (!['staffCameraRange', 'photoModeUploads'].includes(action)) throw new Error('Unknown camera request.');
+    const url = new URL('https://script.google.com/macros/s/AKfycbwmtW7Y71md_XoIk8A0JWrsWKSN-YuFgCcdahe5R56mADlGtH-t9Pj98YhPt3-Z1DoI5g/exec');
+    url.searchParams.set('action', action);
+    url.searchParams.set('_t', String(Date.now()));
+    if (sessionToken) url.searchParams.set('sessionToken', sessionToken);
+    const response = await net.fetch(url.toString(), { credentials: 'omit', signal: AbortSignal.timeout(12000) });
+    if (!response.ok) throw new Error('Camera server could not be reached.');
+    return response.json();
+});
+
 // 📡 Google Apps Script proxy — bypasses renderer CORS redirects cleanly in Node.js
 ipcMain.handle('post-apps-script', async (event, { url, payload, timeoutMs = 60000 }) => {
     const targetUrl = url || 'https://script.google.com/macros/s/AKfycbwmtW7Y71md_XoIk8A0JWrsWKSN-YuFgCcdahe5R56mADlGtH-t9Pj98YhPt3-Z1DoI5g/exec';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        const response = await fetch(targetUrl, {
+        const isStaffAdminAction = ['setStaffCameraSettings', 'bookStaffPhoto'].includes(payload?.action);
+        const request = isStaffAdminAction ? net.fetch.bind(net) : fetch;
+        const response = await request(targetUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain' },
             body: JSON.stringify(payload),
