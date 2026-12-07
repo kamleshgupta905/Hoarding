@@ -8071,7 +8071,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                                 <div>
                                                     <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                                         <span>Geofence Telemetry & Radar Ready</span>
-                                                        <span style={{ fontSize: '0.72rem', background: '#ecfdf5', color: '#059669', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>300m GPS Geofence Active</span>
+                                                        <span style={{ fontSize: '0.72rem', background: '#ecfdf5', color: '#059669', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>GPS-stamped photos</span>
                                                     </div>
                                                     <p style={{ margin: '2px 0 0 0', fontSize: '0.78rem', color: '#64748b' }}>
                                                         Ground staff captures from Mobile Camera or APK auto-verify against hoarding coordinates. 0 pending reviews.
@@ -8170,7 +8170,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                                                 alignItems: 'center',
                                                                 gap: '4px'
                                                             }}>
-                                                                <Clock3 size={11} /> {upload.DistanceM ? `${Math.round(Number(upload.DistanceM))}m away` : 'Out of 300m range'}
+                                                                <Clock3 size={11} /> {upload.DistanceM === '' || upload.DistanceM == null ? 'Distance unavailable' : `${Math.round(Number(upload.DistanceM))} m away`}
                                                             </span>
                                                         </div>
                                                     </div>
@@ -8179,7 +8179,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                                     <div style={{ padding: '14px', display: 'flex', flexDirection: 'column', flex: 1, justifyContent: 'space-between' }}>
                                                         <div>
                                                             <strong style={{ fontSize: '0.88rem', color: '#0f172a', display: 'block', lineHeight: '1.3', marginBottom: '4px' }}>
-                                                                {upload.SuggestedSite || 'No 300m Site Match'}
+                                                                {upload.SuggestedSite || 'No site suggested'}
                                                             </strong>
                                                             <div style={{ fontSize: '0.74rem', color: '#b45309', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '10px' }}>
                                                                 <span>{upload.CapturedAt ? new Date(upload.CapturedAt).toLocaleString('en-IN') : 'Pending match'}</span>
@@ -8252,7 +8252,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                             </div>
                                             <h4 style={{ margin: '0 0 6px 0', fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>Zero Out-of-Range Photos</h4>
                                             <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b', maxWidth: '480px' }}>
-                                                All ground staff photo captures have matched active billboard inventory within the 300m geofencing radius.
+                                                There are no staff photos waiting for review.
                                             </p>
                                         </div>
                                     )

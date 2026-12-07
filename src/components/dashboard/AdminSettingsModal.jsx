@@ -5,6 +5,56 @@ import {
     AlertCircle, Check, Trash2, Smartphone, Download
 } from 'lucide-react';
 import { APP_VERSION, APP_BUILD_DATE } from '../../version';
+import { getStaffCameraRange, saveStaffCameraRange } from '../../services/staffCameraSettings';
+
+const StaffCameraRangeSetting = () => {
+    const [limitEnabled, setLimitEnabled] = React.useState(null);
+    const [busy, setBusy] = React.useState(true);
+    const [message, setMessage] = React.useState('');
+
+    React.useEffect(() => {
+        let active = true;
+        getStaffCameraRange()
+            .then(enabled => { if (active) setLimitEnabled(enabled); })
+            .catch(error => { if (active) setMessage(error.message); })
+            .finally(() => { if (active) setBusy(false); });
+        return () => { active = false; };
+    }, []);
+
+    const changeSetting = async nextValue => {
+        setBusy(true);
+        setMessage('');
+        try {
+            setLimitEnabled(await saveStaffCameraRange(nextValue));
+            setMessage('Saved for staff cameras.');
+        } catch (error) {
+            setMessage(error.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', color: '#0f172a', fontWeight: 700 }}>
+                <span>Staff Camera · 300 m photo limit</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    {limitEnabled === null ? '—' : limitEnabled ? 'ON' : 'OFF'}
+                    <input type="checkbox" role="switch" checked={limitEnabled === true}
+                        disabled={busy || limitEnabled === null} aria-label="Staff Camera 300 m photo limit"
+                        onChange={event => changeSetting(event.target.checked)}
+                        style={{ width: '18px', height: '18px', accentColor: '#0f766e' }} />
+                </span>
+            </label>
+            <p style={{ margin: '6px 0 0', color: '#475569', fontSize: '0.8rem' }}>
+                ON limits photos to 300 m from a registered hoarding. OFF allows photos from farther away for admin review. GPS stays required.
+            </p>
+            <div role="status" style={{ color: '#475569', fontSize: '0.78rem' }}>
+                {busy ? (limitEnabled === null ? 'Loading camera setting…' : 'Saving camera setting…') : message}
+            </div>
+        </div>
+    );
+};
 
 const AdminSettingsModal = ({
     isOpen,
@@ -27,12 +77,13 @@ const AdminSettingsModal = ({
                         </div>
                         <div>
                             <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#0f172a' }}>System Settings</h3>
-                            <span style={{ fontSize: '0.76rem', color: '#64748b' }}>App Version & Cache Management</span>
+                            <span style={{ fontSize: '0.76rem', color: '#64748b' }}>Staff Camera, app version and cache</span>
                         </div>
                     </div>
                     <button onClick={onClose} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><X size={20} /></button>
                 </div>
-                <div className="modal-body" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div className="modal-body" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '72vh', overflowY: 'auto' }}>
+                    <StaffCameraRangeSetting />
                     {/* Version Info Box */}
                     <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div>

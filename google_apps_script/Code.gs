@@ -24,6 +24,8 @@ var CONFIG = {
   STAFF_AUTO_MATCH_METERS: 50,
   STAFF_MAX_AUTO_ACCURACY_METERS: 50,
   STAFF_REVIEW_RADIUS_METERS: 500,
+  STAFF_CAPTURE_RADIUS_METERS: 300,
+  STAFF_CAMERA_RANGE_PROPERTY: 'ADH_STAFF_CAMERA_REQUIRE_300M',
   SESSION_TTL_SECONDS: 21600,
   CHANGE_VERSION_PROPERTY: 'ADH_CHANGE_VERSION'
 };
@@ -54,6 +56,7 @@ var POST_ADMIN_ACTIONS = {
   batchUpdateSheet: true,
   changeAdminPassword: true,
   setGroqFallbackKey: true,
+  setStaffCameraRange: true,
   previewExcelImport: true,
   approveExcelImport: true,
   uploadPptAndProcess: true,
@@ -126,6 +129,11 @@ function doPost(e) {
     if (p.action === 'refreshSession') return refreshAdminSession_(p);
     if (p.action === 'changeAdminPassword') return changeAdminPassword_(p);
     if (p.action === 'setGroqFallbackKey') return setGroqFallbackKey_(p);
+    if (p.action === 'setStaffCameraRange') {
+      if (typeof p.limitEnabled !== 'boolean') return res({ success: false, error: 'Invalid staff camera setting.' });
+      PropertiesService.getScriptProperties().setProperty(CONFIG.STAFF_CAMERA_RANGE_PROPERTY, String(p.limitEnabled));
+      return res({ success: true, limitEnabled: p.limitEnabled });
+    }
     if (p.action === 'setGeminiApiKey') return setGeminiApiKey_(p);
     if (p.action === 'geminiVision') return callGeminiVisionProxy_(p);
     if (p.action === 'previewExcelImport') return previewExcelImport(p);
@@ -204,6 +212,7 @@ function doGet(e) {
   if (action === 'getVersion') return getChangeVersion_();
   if (action === 'pullChanges') return pullChanges_(e.parameter.since, e.parameter.sessionToken);
   if (action === 'syncHealth') return syncHealth_();
+  if (action === 'staffCameraRange') return res({ success: true, limitEnabled: staffCameraRangeEnabled_() });
   if (action === 'staffLinkToken') return getStaffLinkToken_(e.parameter.sessionToken);
   if (action === 'staffUploadStatus') return getStaffUploadStatus_(e.parameter.clientUploadId, e.parameter.staffToken);
   if (action === 'staffUploads') return getStaffUploads();
@@ -1251,7 +1260,15 @@ function distanceMeters(lat1, lng1, lat2, lng2) {
   return earthRadius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function findNearbyHoardings(latitude, longitude) {
+function staffCameraRangeEnabled_() {
+  return PropertiesService.getScriptProperties().getProperty(CONFIG.STAFF_CAMERA_RANGE_PROPERTY) !== 'false';
+}
+
+function validStaffCoordinates_(latitude, longitude) {
+  return latitude !== null && longitude !== null && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
+}
+
+function findNearbyHoardings(latitude, longitude, maxDistance) {
   if (latitude === null || longitude === null) return [];
   var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
   var values = sheet.getDataRange().getValues();
@@ -1261,19 +1278,27 @@ function findNearbyHoardings(latitude, longitude) {
   var idxCity = headers.findIndex(function(h) { return cleanFull(h) === 'city'; });
   var idxLat = headers.findIndex(function(h) { return cleanFull(h).indexOf('lat') === 0 && cleanFull(h).indexOf('long') === -1; });
   var idxLng = headers.findIndex(function(h) { return cleanFull(h).indexOf('long') === 0; });
-  if (idxSite === -1 || idxLat === -1 || idxLng === -1) return [];
+  var idxLatLong = headers.findIndex(function(h) { return cleanFull(h) === 'latlong'; });
+  var idxDeleted = headers.indexOf('_DeletedAt');
+  if (idxSite === -1 || ((idxLat === -1 || idxLng === -1) && idxLatLong === -1)) return [];
 
   var nearby = [];
   for (var i = 1; i < values.length; i++) {
+    if (!String(values[i][idxSite] || '').trim() || (idxDeleted !== -1 && values[i][idxDeleted])) continue;
     var siteLat = toNumber(values[i][idxLat]);
     var siteLng = toNumber(values[i][idxLng]);
-    if (siteLat === null || siteLng === null) continue;
-    var distance = Math.round(distanceMeters(latitude, longitude, siteLat, siteLng));
-    if (distance <= CONFIG.STAFF_REVIEW_RADIUS_METERS) {
+    if (!validStaffCoordinates_(siteLat, siteLng) && idxLatLong !== -1) {
+      var pair = String(values[i][idxLatLong] || '').split(',');
+      siteLat = toNumber(pair[0]);
+      siteLng = toNumber(pair[1]);
+    }
+    if (!validStaffCoordinates_(siteLat, siteLng)) continue;
+    var distance = distanceMeters(latitude, longitude, siteLat, siteLng);
+    if (distance <= maxDistance) {
       nearby.push({
         siteName: values[i][idxSite],
         city: idxCity === -1 ? '' : values[i][idxCity],
-        distanceM: distance
+        distanceM: Math.round(distance)
       });
     }
   }
@@ -1461,6 +1486,15 @@ function staffUploadPhoto(data) {
   var latitude = toNumber(data.latitude);
   var longitude = toNumber(data.longitude);
   var accuracy = toNumber(data.accuracy);
+  if (!validStaffCoordinates_(latitude, longitude)) {
+    return res({ success: false, error: 'A valid GPS location is required for staff photos.' });
+  }
+  var limitEnabled = staffCameraRangeEnabled_();
+  var nearby = findNearbyHoardings(latitude, longitude,
+    limitEnabled ? CONFIG.STAFF_CAPTURE_RADIUS_METERS : CONFIG.STAFF_REVIEW_RADIUS_METERS);
+  if (limitEnabled && !nearby.length) {
+    return res({ success: false, error: 'Staff photo is outside the 300 m range of a registered hoarding.' });
+  }
   var matchedSite = String(data.matchedSite || '').trim();
   var siteStatus = String(data.siteStatus || '').trim();
   var matchOpts = {
@@ -1475,7 +1509,6 @@ function staffUploadPhoto(data) {
   });
   if (!imageUrl) return res({ success: false, error: 'Photo upload failed' });
 
-  var nearby = findNearbyHoardings(latitude, longitude);
   var withinAutoRadius = nearby.filter(function(item) { return item.distanceM <= CONFIG.STAFF_AUTO_MATCH_METERS; });
   var suggested = nearby.length ? nearby[0] : null;
   var hasStrongGps = accuracy !== null && accuracy <= CONFIG.STAFF_MAX_AUTO_ACCURACY_METERS;
@@ -1489,8 +1522,7 @@ function staffUploadPhoto(data) {
   var previousImage = '';
 
   // 🚀 Gemini Vision AI Geofenced Auto-Approval (only when explicitly requested, never overrides REVIEW_REQUIRED)
-  var claimedDist = toNumber(data.distance);
-  var isPhysicallyClose = claimedDist !== null ? claimedDist <= 300 : (withinAutoRadius.length > 0 || (nearby.length > 0 && nearby[0].distanceM <= 300));
+  var isPhysicallyClose = nearby.length > 0 && nearby[0].distanceM <= CONFIG.STAFF_CAPTURE_RADIUS_METERS;
   if (!explicitReviewOnly && matchedSite && isPhysicallyClose && (data.status === 'AUTO_APPROVED' || data.aiDecision === 'GEMINI_GPS_AUTO_MATCH')) {
     var aiUpdateResult = updateSitePhotoFromStaff(matchedSite, imageUrl, false, siteStatus, '', matchOpts);
     if (aiUpdateResult.success) {
