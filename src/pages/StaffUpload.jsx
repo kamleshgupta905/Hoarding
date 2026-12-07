@@ -5,6 +5,7 @@ import { uploadStaffPhoto, fetchHoardings, saveLocalStaffUpload } from '../servi
 import { analyzeHoardingImage } from '../services/aiService';
 import { ensureUprightBlob } from '../core/imageOrientation';
 import { hasGpsFix, stampStaffGpsPhoto } from '../core/staffGpsStamp';
+import { getCachedStaffCameraRange, getStaffCameraRange, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
 import { HIRA_LOGO } from '../assets/hiraLogoData';
 import {
     blobToDataUrl,
@@ -278,6 +279,25 @@ const distanceMeters = (lat1, lon1, lat2, lon2) => {
     return R * c;
 };
 
+function getSiteDistance(gps, site) {
+    const [latitude, longitude] = String(site['Lat-Long'] || '').split(',');
+    const position = {
+        latitude: parseFloat(site.Latitude || site.Lat || site['Lat.'] || latitude),
+        longitude: parseFloat(site.Longitude || site.Long || site['Long.'] || longitude),
+    };
+    return hasGpsFix(position) ? distanceMeters(gps.latitude, gps.longitude, position.latitude, position.longitude) : null;
+}
+
+function findNearestSite(gps, sites) {
+    if (!hasGpsFix(gps)) return null;
+    let nearest = null;
+    for (const site of sites) {
+        const distance = getSiteDistance(gps, site);
+        if (distance !== null && (!nearest || distance < nearest.distance)) nearest = { site, distance };
+    }
+    return nearest;
+}
+
 const requestGps = () => new Promise((resolve) => {
     if (!navigator.geolocation) {
         resolve({ latitude: null, longitude: null, accuracy: null, error: 'Aapke phone me Geolocation support nahi hai.' });
@@ -404,6 +424,7 @@ const StaffUpload = () => {
     const [pendingCount, setPendingCount] = React.useState(0);
     const [uploadedCount, setUploadedCount] = React.useState(getStoredUploadedCount);
     const [lastGps, setLastGps] = React.useState(null);
+    const [rangeLimitEnabled, setRangeLimitEnabled] = React.useState(getCachedStaffCameraRange);
     const [gpsError, setGpsError] = React.useState(null);
     const [isGpsPromptOpen, setIsGpsPromptOpen] = React.useState(false);
     const [isGpsLoading, setIsGpsLoading] = React.useState(false);
@@ -493,49 +514,38 @@ const StaffUpload = () => {
         };
     }, []);
 
-    // 📍 Real-Time Nearest Hoarding, Distance Countdown & Traffic Facing
-    const liveNearest = React.useMemo(() => {
-        const list = hoardingsList;
-        if (!hasGpsFix(lastGps) || !list || list.length === 0) {
-            return null;
-        }
-
-        let minDistance = Infinity;
-        let closestHoarding = null;
-
-        for (const h of list) {
-            const lat = parseFloat(h.Latitude || h.Lat || h['Lat.'] || (h['Lat-Long'] ? h['Lat-Long'].split(',')[0] : ''));
-            const lng = parseFloat(h.Longitude || h.Long || h['Long.'] || (h['Lat-Long'] ? h['Lat-Long'].split(',')[1] : ''));
-            if (isNaN(lat) || isNaN(lng)) continue;
-
-            const dist = distanceMeters(lastGps.latitude, lastGps.longitude, lat, lng);
-            if (dist < minDistance) {
-                minDistance = dist;
-                closestHoarding = h;
-            }
-        }
-
-        if (!closestHoarding) return null;
-
-        const isWithinRange = minDistance <= 300;
-        const siteName = isWithinRange 
-            ? (closestHoarding["Location "] || closestHoarding.Location || closestHoarding.siteName || 'Hoarding Site')
-            : 'Out of Geofence Range';
-        const locality = isWithinRange ? (closestHoarding.Locality || closestHoarding.Area || closestHoarding.City || '') : '';
-        const trafficFacing = isWithinRange ? (closestHoarding.Facing || closestHoarding['Traffic View'] || closestHoarding.facing || '') : '';
-        const city = isWithinRange ? (closestHoarding.City || 'Meerut') : '';
-
-        return {
-            site: isWithinRange ? closestHoarding : null,
-            distance: Math.round(minDistance),
-            siteName,
-            locality,
-            trafficFacing,
-            city,
-            isLocked: minDistance <= 300,
-            isWithinRange
+    React.useEffect(() => {
+        let active = true;
+        const refreshRange = () => {
+            if (!navigator.onLine || document.hidden) return;
+            getStaffCameraRange().then(enabled => { if (active) setRangeLimitEnabled(enabled); }).catch(() => {});
         };
-    }, [lastGps, hoardingsList]);
+        refreshRange();
+        const timer = window.setInterval(refreshRange, 30000);
+        window.addEventListener('online', refreshRange);
+        window.addEventListener('focus', refreshRange);
+        return () => {
+            active = false;
+            window.clearInterval(timer);
+            window.removeEventListener('online', refreshRange);
+            window.removeEventListener('focus', refreshRange);
+        };
+    }, []);
+
+    const liveNearest = React.useMemo(() => {
+        const nearest = findNearestSite(lastGps, hoardingsList);
+        if (!nearest) return null;
+        const { site, distance } = nearest;
+        const isWithinRange = !rangeLimitEnabled || distance <= STAFF_CAPTURE_RADIUS_METERS;
+        return {
+            distance: Math.round(distance),
+            siteName: isWithinRange ? (site["Location "] || site.Location || site.siteName || 'Hoarding Site') : 'Out of 300 m range',
+            locality: isWithinRange ? (site.Locality || site.Area || '') : '',
+            trafficFacing: isWithinRange ? (site.Facing || site['Traffic View'] || site.facing || '') : '',
+            city: isWithinRange ? (site.City || '') : '',
+            isLocked: isWithinRange,
+        };
+    }, [lastGps, hoardingsList, rangeLimitEnabled]);
 
     const refreshPendingCount = React.useCallback(async () => {
         setPendingCount(await countPendingStaffPhotos());
@@ -854,148 +864,76 @@ const StaffUpload = () => {
 
 
         try {
+            const allHoardings = hoardingsRef.current;
+            const nearest = findNearestSite(currentGps, allHoardings);
+            const limitEnabled = navigator.onLine
+                ? await getStaffCameraRange().catch(getCachedStaffCameraRange)
+                : getCachedStaffCameraRange();
+            setRangeLimitEnabled(limitEnabled);
+
+            if (limitEnabled && (!nearest || nearest.distance > STAFF_CAPTURE_RADIUS_METERS)) {
+                showMatchBanner({
+                    warning: true,
+                    message: 'Registered hoarding ke 300 m ke andar jaakar photo kheeinchein.',
+                });
+                speakOfflineVoice('Aap site se bahut door hain.');
+                return;
+            }
+
             const nativeCaptureTime = isDirectBlob ? preCapturedBlob.lastModified : 0;
             const rawBlob = isDirectBlob
                 ? await ensureUprightBlob(preCapturedBlob, MAX_IMAGE_WIDTH, 0.82)
                 : await captureCameraPhoto(videoRef.current, streamRef.current);
             const capturedAt = new Date(nativeCaptureTime || Date.now()).toISOString();
 
-            // 📍 300M ADAPTIVE GEOFENCED MATCHING
-            let matchedSite = '';
-            let matchedSiteData = null;
-            let matchedDistM = null;
-            let clusterMatches = [];
-            let siteStatus = 'Available';
-            let aiDecision = 'GPS_REVIEW';
-            let matchConfidence = 0;
-
-            const allHoardings = hoardingsRef.current;
-            const rawBase64 = await blobToDataUrl(rawBlob);
-
-            if (hasGpsFix(currentGps) && allHoardings.length > 0) {
+            let match = null;
+            if (nearest && nearest.distance <= 650) {
                 try {
-                    // 🧠 Use the EXACT same structure-filtering, visual-landmark & twin-facing engine as Daily Updates
-                    const aiMatchResult = await analyzeHoardingImage(
-                        rawBase64, 
-                        allHoardings, 
-                        null, 
-                        { 
-                            liveGps: currentGps, 
-                            facing: compassHeading?.direction 
-                        }
-                    );
-
-                    const matchDistRaw = aiMatchResult?.distanceM != null ? Math.round(aiMatchResult.distanceM) : (liveNearest?.distance ?? 9999);
-                    matchedDistM = matchDistRaw;
-                    const isWithinGeofence = matchDistRaw <= 300;
-                    const isHoardingValid = aiMatchResult?.isHoardingPhoto !== false && (aiMatchResult?.confidence >= 80);
-
-                    if (aiMatchResult && aiMatchResult.matchedLocation && isWithinGeofence && isHoardingValid) {
-                        matchedSiteData = aiMatchResult.site || (aiMatchResult.matchedIndex >= 0 ? allHoardings[aiMatchResult.matchedIndex] : null);
-                        matchedSite = aiMatchResult.matchedLocation;
-                        siteStatus = aiMatchResult.status || matchedSiteData?.STATUS || 'Available';
-                        // Always route to Dashboard Review Page with full details & location so Admin verifies exact facing before Sheet sync
-                        aiDecision = 'STAFF_REVIEW_SUGGESTED';
-                        matchConfidence = Math.round(aiMatchResult.confidence || 95);
-
-                        const siteSL = aiMatchResult.sl || matchedSiteData?.SL || '';
-                        const slTag = siteSL ? `[SL #${siteSL}] ` : '';
-
-                        clusterMatches = (aiMatchResult.clusterMatches && aiMatchResult.clusterMatches.length > 0)
-                            ? aiMatchResult.clusterMatches
-                            : (matchedSiteData ? [{
-                                index: aiMatchResult.matchedIndex,
-                                sl: siteSL,
-                                site: matchedSiteData,
-                                siteName: matchedSite,
-                                distanceM: matchDistRaw,
-                                facing: aiMatchResult.facing || matchedSiteData?.Facing,
-                                status: siteStatus
-                            }] : []);
-
-                        if (clusterMatches.length > 1) {
-                            const matchCount = clusterMatches.length;
-                            const slTags = clusterMatches.map(c => `#${c.sl || c.site?.SL || ''}`).filter(Boolean).join(', ');
-                            showMatchBanner({
-                                siteName: `📥 Review Sent (${matchCount} Adjacent): [${slTags}]`,
-                                status: siteStatus,
-                                distance: matchDistRaw,
-                                confidence: matchConfidence,
-                                facing: aiMatchResult.facing || matchedSiteData?.Facing
-                            });
-                            speakOfflineVoice('Photo capture ho gayi aur details ke saath Admin Review queue me bhej di gayi hai.');
-                        } else {
-                            showMatchBanner({
-                                siteName: `📥 Review Sent: ${slTag}${matchedSite}`,
-                                status: siteStatus,
-                                distance: matchDistRaw,
-                                confidence: matchConfidence,
-                                facing: aiMatchResult.facing || matchedSiteData?.Facing
-                            });
-                            speakOfflineVoice('Photo capture ho gayi aur Admin Review page me bhej di gayi hai.');
-                        }
-                    } else {
-                        matchedSite = '';
-                        matchedSiteData = null;
-                        aiDecision = !isWithinGeofence ? 'OUT_OF_GEOFENCE' : 'NO_HOARDING_DETECTED';
-
-                        const warnMsg = !isWithinGeofence
-                            ? `GPS Range ke bahar (${matchDistRaw > 1000 ? Math.round(matchDistRaw / 1000) + 'km' : matchDistRaw + 'm'}). Kripya hoarding site ke paas (300m ke daayre mein) jaakar photo kheinchein.`
-                            : 'Photo me koi hoarding structure detect nahi hua. Kripya hoarding ki saaf photo kheinchein.';
-
-                        showMatchBanner({
-                            warning: true,
-                            message: warnMsg
-                        });
-                        speakOfflineVoice(!isWithinGeofence ? 'Aap site se bahut door hain.' : 'Photo kisi hoarding se match nahi hui.');
-                    }
-                } catch (aiErr) {
-                    console.warn('AI vision matching error in Staff Camera:', aiErr);
-                    matchedSite = '';
-                    matchedSiteData = null;
-                    aiDecision = 'GPS_REVIEW';
-                    showMatchBanner({
-                        warning: true,
-                        message: 'Match could not be confirmed. Kripya hoarding ke paas khade hokar dobara kheinchein.'
+                    const rawBase64 = await blobToDataUrl(rawBlob);
+                    match = await analyzeHoardingImage(rawBase64, allHoardings, null, {
+                        liveGps: currentGps,
+                        facing: compassHeading?.direction,
                     });
-                    speakOfflineVoice('Photo kisi registered site se match nahi hui.');
+                } catch (error) {
+                    console.warn('Staff photo match could not be confirmed:', error);
                 }
-            } else {
-                matchedSite = '';
-                matchedSiteData = null;
-                aiDecision = 'NO_NEARBY_SITE';
-                showMatchBanner({
-                    warning: true,
-                    message: 'No registered hoarding within GPS range or GPS unavailable.'
-                });
-                speakOfflineVoice('Location nahi mili. Phone GPS check karein.');
             }
 
-            // 🎯 Distance and Facing Calculations for Watermark & History
-            const matchedDistance = Math.round(
-                matchedDistM ?? matchedSiteData?.distanceM ?? (liveNearest?.distance ?? 0)
-            );
-            const trafficFacing = matchedSiteData?.Facing || matchedSiteData?.['Traffic View'] || matchedSiteData?.facing || liveNearest?.trafficFacing || '';
-            const compassStr = compassHeading ? `${compassHeading.direction} (${compassHeading.degrees}°)` : '';
-            const facingSummary = [compassStr, trafficFacing ? `Site facing ${trafficFacing}` : ''].filter(Boolean).join(' • ');
+            const matchedCandidate = match?.site || allHoardings[match?.matchedIndex];
+            const matchDistance = matchedCandidate ? getSiteDistance(currentGps, matchedCandidate) : null;
+            const hasSiteMatch = Boolean(match?.matchedLocation && match?.confidence >= 80 && match?.isHoardingPhoto !== false
+                && matchDistance !== null && (!limitEnabled || matchDistance <= STAFF_CAPTURE_RADIUS_METERS));
+            const matchedSiteData = hasSiteMatch ? matchedCandidate : null;
+            const matchedSite = hasSiteMatch ? match.matchedLocation : '';
+            const matchConfidence = hasSiteMatch ? Math.round(match.confidence) : 0;
+            const siteStatus = matchedSiteData ? (match.status || matchedSiteData.STATUS || 'Available') : '';
+            const clusterMatches = hasSiteMatch ? (match.clusterMatches?.length ? match.clusterMatches : [{
+                sl: match.sl,
+                site: matchedSiteData,
+                siteName: matchedSite,
+                facing: match.facing || matchedSiteData.Facing,
+            }]) : [];
 
-            // 🎯 Stamp Authentic PinPoint GPS Card onto Image
-            const hasValidNearSite = (matchedDistance <= 300) && (matchedSite || (liveNearest?.isWithinRange && aiDecision !== 'NO_HOARDING_DETECTED'));
-
-            // 🛡️ Strict Geofence Gate: Do not upload or store fake/irrelevant captures taken away from all hoarding sites or non-hoarding objects
-            if (!hasValidNearSite || (!matchedSite && aiDecision === 'NO_HOARDING_DETECTED')) {
-                console.warn('Photo rejected: device is out of geofence range or not facing a verified site.', { matchedDistance, aiDecision });
+            if (limitEnabled && !hasSiteMatch && match?.isHoardingPhoto === false) {
+                showMatchBanner({ warning: true, message: 'Photo mein hoarding detect nahi hui. Dobara kheeinchein.' });
                 return;
             }
 
+            const distance = hasSiteMatch ? matchDistance : nearest?.distance;
+            const farCapture = distance === undefined || distance > STAFF_CAPTURE_RADIUS_METERS;
+            const aiDecision = farCapture ? 'STAFF_OUTSIDE_300M_REVIEW' : (hasSiteMatch ? 'STAFF_REVIEW_SUGGESTED' : 'STAFF_GPS_REVIEW');
+            const stampSite = matchedSiteData || (nearest?.distance <= STAFF_CAPTURE_RADIUS_METERS ? nearest.site : null);
+            const trafficFacing = stampSite?.Facing || stampSite?.['Traffic View'] || stampSite?.facing || '';
+            const compassStr = compassHeading ? compassHeading.direction + ' (' + compassHeading.degrees + '°)' : '';
+            const facingSummary = [compassStr, trafficFacing ? 'Site facing ' + trafficFacing : ''].filter(Boolean).join(' • ');
             const siteInfoForStamp = {
-                city: matchedSiteData?.City || liveNearest?.site?.City,
-                location: matchedSite || matchedSiteData?.['Location '] || liveNearest?.siteName,
-                locality: matchedSiteData?.Locality || matchedSiteData?.Area || liveNearest?.locality,
-                distance: `Site distance ${matchedDistance} m`,
+                city: stampSite?.City,
+                location: matchedSite || stampSite?.['Location '] || stampSite?.Location,
+                locality: stampSite?.Locality || stampSite?.Area,
+                distance: distance === undefined ? '' : (hasSiteMatch ? 'Site distance ' : 'Nearest site ') + Math.round(distance) + ' m',
                 facing: facingSummary,
             };
-            const stampedBlob = await stampStaffGpsPhoto(rawBlob, { ...currentGps, capturedAt }, siteInfoForStamp, matchedSiteData || liveNearest?.site);
+            const stampedBlob = await stampStaffGpsPhoto(rawBlob, { ...currentGps, capturedAt }, siteInfoForStamp, stampSite);
             const base64Data = await blobToDataUrl(stampedBlob);
 
             const siteSLResolved = matchedSiteData?.SL || matchedSiteData?.['S. No.'] || matchedSiteData?.['SL NO'] || (clusterMatches[0]?.sl) || '';
@@ -1060,6 +998,14 @@ const StaffUpload = () => {
             setLastCapture({ ...item, preview: URL.createObjectURL(stampedBlob) });
             lastCaptureIdRef.current = item.id;
             setLatestStillPending(true);
+            showMatchBanner({
+                siteName: matchedSite || (farCapture ? 'Photo queued for review · outside 300 m' : 'Photo queued for admin review'),
+                status: siteStatus,
+                distance: distance === undefined ? null : Math.round(distance),
+                confidence: matchConfidence,
+                facing: trafficFacing,
+            });
+            speakOfflineVoice('Photo admin review ke liye save ho gayi hai.');
             scheduleFlush();
         } catch (error) {
             setCameraError(error instanceof Error ? error.message : 'Photo capture failed. Please try again.');
@@ -1127,7 +1073,7 @@ const StaffUpload = () => {
 
                     <h2>Staff Field Camera App</h2>
                     <p className="guard-desc">
-                        Yeh camera application sirf <strong>Field Staff ke Mobile Phone</strong> par chalne ke liye banayi gayi hai. Mobile ke bina <strong>Live GPS Geotagging, 300m Distance Tracker aur Digital Compass Facing</strong> possible nahi hai.
+                        Yeh camera application sirf <strong>Field Staff ke Mobile Phone</strong> par chalne ke liye banayi gayi hai. Mobile ke bina <strong>Live GPS Geotagging, Site Distance Tracker aur Digital Compass Facing</strong> possible nahi hai.
                     </p>
 
                     <div className="guard-qr-box">
@@ -1337,7 +1283,7 @@ const StaffUpload = () => {
                         </div>
                         <h3>Location (GPS) On Karein</h3>
                         <p>
-                            Hoarding photo ko <strong>300-meter GPS geofence</strong> se auto-detect karke Admin Review queue me bhejne ke liye aapke phone ka GPS On hona zaroori hai.
+                            Photo par location stamp lagane aur Admin Review ke liye bhejne se pehle phone ka GPS On karein.
                         </p>
 
                         {gpsError && (
@@ -1398,14 +1344,14 @@ const StaffUpload = () => {
                             </div>
                             <div className="banner-text">
                                 <div className="banner-tag">
-                                    <Sparkles size={13} /> REVIEW QUEUED (≤300m)
+                                    <Sparkles size={13} /> REVIEW QUEUED
                                 </div>
                                 <strong className="banner-site-name">{matchBanner.siteName}</strong>
                                 <div className="banner-meta">
                                     <span className={`status-pill ${matchBanner.status === 'Occupied' ? 'occupied' : 'available'}`}>
                                         {matchBanner.status}
                                     </span>
-                                    <span>• {matchBanner.distance}m away</span>
+                                    {matchBanner.distance != null && <span>• {matchBanner.distance} m away</span>}
                                     <span>• {latestStillPending ? 'Saved on device' : 'Upload captured'}</span>
                                 </div>
                             </div>
