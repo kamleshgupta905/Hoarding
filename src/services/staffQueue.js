@@ -53,10 +53,16 @@ export const migrateLegacyStaffQueue = async () => {
   }
 };
 
-export const getPendingStaffPhotos = async () => {
+export const getPendingStaffPhotos = async (limit, isEligible) => {
   const database = await getDb();
-  const items = await database.getAllFromIndex(STORE_NAME, 'capturedAt');
-  return items.sort((left, right) => String(left.capturedAt).localeCompare(String(right.capturedAt)));
+  const index = database.transaction(STORE_NAME).store.index('capturedAt');
+  const photos = [];
+  for (let cursor = await index.openCursor(); cursor; cursor = await cursor.continue()) {
+    if (!isEligible(cursor.value)) continue;
+    photos.push(cursor.value);
+    if (photos.length >= limit) break;
+  }
+  return photos;
 };
 
 export const enqueueStaffPhoto = async (item) => {
@@ -80,3 +86,18 @@ export const countPendingStaffPhotos = async () => {
   const database = await getDb();
   return database.count(STORE_NAME);
 };
+
+export async function retryStaffPhotoUpload(upload, canSync) {
+  const retryDelays = [0, 550, 1200];
+  for (const [index, delay] of retryDelays.entries()) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (!canSync()) return false;
+    try {
+      await upload();
+      return true;
+    } catch (error) {
+      if (error.retryable === false || index === retryDelays.length - 1) throw error;
+    }
+  }
+  return false;
+}

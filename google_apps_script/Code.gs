@@ -658,6 +658,9 @@ function submitStaffPhoto_(data) {
 }
 
 function getStaffUploadStatus_(clientUploadId, staffToken) {
+  if (!isValidStaffToken_(staffToken)) {
+    return res({ success: false, status: 'FAILED', retryable: false, error: 'Invalid staff upload token.' });
+  }
   var cached = CacheService.getScriptCache().get('staff-upload:' + String(clientUploadId || ''));
   if (!cached) return res({ success: false, status: 'PENDING' });
   var result = JSON.parse(cached);
@@ -1510,15 +1513,15 @@ function updateSitePhotoFromStaff(siteName, imageUrl, historyOnly, siteStatus, v
 
 function staffUploadPhoto(data) {
   var settings = staffCameraSettings_();
-  if (!settings.active) return res({ success: false, error: 'Staff Camera has been disabled by the admin.' });
+  if (!settings.active) return res({ success: false, retryable: false, error: 'Staff Camera has been disabled by the admin.' });
   var latitude = toNumber(data.latitude);
   var longitude = toNumber(data.longitude);
   var accuracy = toNumber(data.accuracy);
   if (!validStaffCoordinates_(latitude, longitude)) {
-    return res({ success: false, error: 'A valid GPS location is required for staff photos.' });
+    return res({ success: false, retryable: false, error: 'A valid GPS location is required for staff photos.' });
   }
   if (data.captureMode === 'photo' && !settings.photoMode) {
-    return res({ success: false, error: 'Photo Mode is off. This saved photo can sync when Photo Mode is enabled again.' });
+    return res({ success: false, retryable: false, error: 'Photo Mode is off. This saved photo can sync when Photo Mode is enabled again.' });
   }
   var photoMode = settings.photoMode && data.captureMode !== 'review';
   if (photoMode) {
@@ -1538,7 +1541,7 @@ function staffUploadPhoto(data) {
   var nearby = findNearbyHoardings(latitude, longitude,
     limitEnabled ? CONFIG.STAFF_CAPTURE_RADIUS_METERS : CONFIG.STAFF_REVIEW_RADIUS_METERS);
   if (limitEnabled && !nearby.length) {
-    return res({ success: false, error: 'Staff photo is outside the 300 m range of a registered hoarding.' });
+    return res({ success: false, retryable: false, error: 'Staff photo is outside the 300 m range of a registered hoarding.' });
   }
   var matchedSite = String(data.matchedSite || '').trim();
   var siteStatus = String(data.siteStatus || '').trim();
@@ -2622,7 +2625,7 @@ function bookStaffPhoto_(data) {
         ['Width'], ['Height'], ['Qty', 'Units'], ['Total SQ.ft', 'Area Sq Ft'],
         ['Media', 'Type of Site (Unipole/Billboard)'],
         ['Type', 'Media Format (Front Lit / Back Lit / Non Lit)', 'Media Format'],
-        ['Facing', 'Traffic View'], ['Avg Monthly Cost (INR)', 'Rental Per Month', 'Price'],
+        ['Facing', 'Traffic View'], ['Traffic From'], ['Traffic To'], ['Avg Monthly Cost (INR)', 'Rental Per Month', 'Price'],
         ['Latitude'], ['Longitude']
       ];
       var masterHeaders = getAllHeaders(master).filter(function(header) { return String(header).trim(); });
@@ -2660,6 +2663,8 @@ function bookStaffPhoto_(data) {
         Media: media, 'Type of Site (Unipole/Billboard)': media,
         'Media Format': lighting, 'Media Format (Front Lit / Back Lit / Non Lit)': lighting, Type: lighting,
         Facing: facing, 'Traffic View': facing,
+        'Traffic From': String(data.trafficFrom || '').trim(),
+        'Traffic To': String(data.trafficTo || '').trim(),
         'Avg Monthly Cost (INR)': rent, 'Rental Per Month': rent, Price: rent,
         'Lat-Long': latitude + ', ' + longitude, 'Lat Long (Concatenated)': latitude + ', ' + longitude,
         Coordinates: latitude + ', ' + longitude, Latitude: String(latitude), Longitude: String(longitude),
