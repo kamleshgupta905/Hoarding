@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { formatCaptureTime, getMapTiles, getPlusCode, getStaffSiteAddress, hasGpsFix } from './staffGpsStamp';
+import { formatCaptureTime, getMapTiles, getPlusCode, getStaffCaptureLocation, getStaffSiteAddress, hasGpsFix } from './staffGpsStamp';
 
 describe('staff GPS stamps', () => {
     it('uses the actual coordinates, including zero, and formats capture time in IST', () => {
@@ -34,5 +34,27 @@ describe('staff GPS stamps', () => {
         const paths = getMapTiles({ latitude: 0, longitude: 180 }).map(tile => tile.path);
         expect(paths.some(path => path.startsWith('16/0/'))).toBe(true);
         expect(paths.some(path => path.startsWith('16/65535/'))).toBe(true);
+    });
+
+    it('looks up a new Photo Mode location from capture GPS without an inventory site', async () => {
+        const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+            success: true, provider: 'google', title: 'Balrampur, Uttar Pradesh, India',
+            address: 'Captured road, Balrampur, Uttar Pradesh, India', mapDataUrl: 'data:image/png;base64,abc',
+        }) });
+        const gps = { latitude: 27.2737717, longitude: 82.7326517 };
+        const result = await getStaffCaptureLocation(gps, undefined, fetcher);
+        const url = fetcher.mock.calls[0][0];
+        expect(url.searchParams.get('latitude')).toBe('27.2737717');
+        expect(url.searchParams.get('longitude')).toBe('82.7326517');
+        expect(result.title).toContain('Balrampur');
+        await getStaffCaptureLocation(gps, undefined, fetcher);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses capture GPS for the fallback lookup when the inventory site has different coordinates', async () => {
+        const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ features: [] }) });
+        await getStaffSiteAddress({ Latitude: 29, Longitude: 78 }, undefined, fetcher,
+            { latitude: 27.27377, longitude: 82.73265 });
+        expect(fetcher.mock.calls[0][0].searchParams.get('lat')).toBe('27.27377');
     });
 });
