@@ -63,6 +63,7 @@ var POST_ADMIN_ACTIONS = {
   setStaffCameraRange: true,
   setStaffCameraSettings: true,
   bookStaffPhoto: true,
+  removePhotoModeUploads: true,
   previewExcelImport: true,
   approveExcelImport: true,
   uploadPptAndProcess: true,
@@ -144,6 +145,7 @@ function doPost(e) {
     }
     if (p.action === 'setStaffCameraSettings') return setStaffCameraSettings_(p);
     if (p.action === 'bookStaffPhoto') return bookStaffPhoto_(p);
+    if (p.action === 'removePhotoModeUploads') return removePhotoModeUploads_(p);
     if (p.action === 'setGeminiApiKey') return setGeminiApiKey_(p);
     if (p.action === 'geminiVision') return callGeminiVisionProxy_(p);
     if (p.action === 'previewExcelImport') return previewExcelImport(p);
@@ -2691,6 +2693,44 @@ function deleteHistoryItem(data) {
     if (hasLock) {
       try { lock.releaseLock(); } catch (e) {}
     }
+  }
+}
+
+function removePhotoModeUploads_(data) {
+  var ids = data.uploadIds;
+  if (!Array.isArray(ids) || !ids.length || ids.some(function(id) {
+    return typeof id !== 'string' || !/^[a-z0-9-]{1,90}$/i.test(id);
+  })) return res({ success: false, error: 'Select valid Photo Mode photos.' });
+  ids = Array.from(new Set(ids));
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var sheet = getStaffUploadsSheet();
+    var rows = sheet.getDataRange().getValues();
+    var headers = rows[0];
+    var idIndex = headers.indexOf('UploadId');
+    var statusIndex = headers.indexOf('Status');
+    var reviewedIndex = headers.indexOf('ReviewedAt');
+    var targets = rows.map(function(row, index) { return { row: row, index: index }; }).filter(function(item) {
+      return item.index > 0 && ids.indexOf(String(item.row[idIndex])) !== -1;
+    });
+    if (ids.some(function(id) { return !targets.some(function(item) { return String(item.row[idIndex]) === id; }); })
+        || targets.some(function(item) { return ['PHOTO_MODE', 'PHOTO_MODE_BOOKED', 'PHOTO_MODE_DELETED'].indexOf(item.row[statusIndex]) === -1; })) {
+      return res({ success: false, error: 'A selected Photo Mode photo could not be found. Refresh and try again.' });
+    }
+    var changed = false;
+    targets.forEach(function(item) {
+      if (item.row[statusIndex] === 'PHOTO_MODE_DELETED') return;
+      item.row[statusIndex] = 'PHOTO_MODE_DELETED';
+      item.row[reviewedIndex] = new Date().toISOString();
+      sheet.getRange(item.index + 1, 1, 1, headers.length).setValues([item.row]);
+      changed = true;
+    });
+    SpreadsheetApp.flush();
+    if (changed) bumpChangeVersion_('staff:remove-photo-mode', '');
+    return res({ success: true, removedIds: ids });
+  } finally {
+    lock.releaseLock();
   }
 }
 

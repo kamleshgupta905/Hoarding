@@ -80,3 +80,20 @@ export async function bookPhotoModeSite(uploadId, details) {
     }
     return result;
 }
+
+export async function removePhotoModeUploads(uploadIds) {
+    const ids = [...new Set(uploadIds)];
+    let result;
+    try {
+        result = await postDirect({ action: 'removePhotoModeUploads', uploadIds: ids, sessionToken: adminSession() }, 30000);
+    } catch (error) {
+        // A response can be lost after the server commits the removal.
+        const remaining = await fetchPhotoModeUploads();
+        if (ids.some(id => remaining.some(photo => photo.UploadId === id))) throw error;
+        return ids;
+    }
+    if (!result?.success || !Array.isArray(result.removedIds) || ids.some(id => !result.removedIds.includes(id))) {
+        throw new Error(result?.error || 'Photo removal could not be confirmed. Refresh and retry.');
+    }
+    return result.removedIds;
+}

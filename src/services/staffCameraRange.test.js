@@ -63,6 +63,8 @@ function fixture(rows) {
             post({ action: 'setStaffCameraSettings', setting, enabled, sessionToken }),
         book: (details, sessionToken = 'valid-test-admin') =>
             post({ action: 'bookStaffPhoto', uploadId: 'fixture', ...details, sessionToken }),
+        remove: (uploadIds, sessionToken = 'valid-test-admin') =>
+            post({ action: 'removePhotoModeUploads', uploadIds, sessionToken }),
         photoFeed: (sessionToken = 'valid-test-admin') => context.doGet({ parameter: { action: 'photoModeUploads', sessionToken } }),
         reviewFeed: () => context.doGet({ parameter: { action: 'staffUploads', sessionToken: 'valid-test-admin' } }),
         sites, masterSheet, upload, appendRow: staffSheet.appendRow,
@@ -71,6 +73,46 @@ function fixture(rows) {
 
 const inventory = [['Location', 'Lat-Long', '_DeletedAt'], ['Test hoarding', '0,0', '']];
 const northOfSite = meters => meters / 6371000 * 180 / Math.PI;
+
+it('deletes Photo Mode photos with admin auth and keeps removals idempotent', () => {
+    const app = fixture(inventory);
+    app.settings('photoMode', true);
+    app.capture(0, { captureMode: 'photo' });
+    expect(app.remove(['fixture'], '').success).toBe(false);
+    expect(app.photoFeed().uploads).toHaveLength(1);
+    expect(app.remove(['fixture'])).toMatchObject({ success: true, removedIds: ['fixture'] });
+    expect(app.remove(['fixture']).success).toBe(true);
+    expect(app.photoFeed().uploads).toEqual([]);
+    expect(app.reviewFeed().uploads).toEqual([]);
+    expect(app.book({ siteName: 'Deleted photo', city: 'Meerut', client: 'Test', start: '2026-12-10', end: '2026-12-31' }).success).toBe(false);
+});
+
+it('clears only the confirmed photos while preserving later uploads and regular review photos', () => {
+    const app = fixture(inventory);
+    app.settings('photoMode', true);
+    app.capture(0, { captureMode: 'photo' });
+    app.capture(0, { captureMode: 'photo', clientUploadId: 'second' });
+    app.capture(0, { captureMode: 'photo', clientUploadId: 'arrived-later' });
+    app.capture(0, { captureMode: 'review', clientUploadId: 'review' });
+    expect(app.remove(['fixture', 'review']).success).toBe(false);
+    expect(app.photoFeed().uploads).toHaveLength(3);
+    expect(app.remove(['fixture', 'second']).success).toBe(true);
+    expect(app.photoFeed().uploads).toMatchObject([{ UploadId: 'arrived-later' }]);
+    expect(app.reviewFeed().uploads).toMatchObject([{ UploadId: 'review' }]);
+    expect(app.remove([]).success).toBe(false);
+    expect(app.remove(['unknown']).success).toBe(false);
+});
+
+it('removes a booked photo from Photo Mode while keeping its saved site and booking', () => {
+    const app = fixture(inventory);
+    app.settings('photoMode', true);
+    app.capture(0, { captureMode: 'photo' });
+    expect(app.book({ siteName: 'Booked site', city: 'Meerut', client: 'Client', start: '2026-12-10', end: '2026-12-31' }).success).toBe(true);
+    const saved = app.sites.map(row => [...row]);
+    expect(app.remove(['fixture']).success).toBe(true);
+    expect(app.photoFeed().uploads).toEqual([]);
+    expect(app.sites).toEqual(saved);
+});
 
 it('defaults to ON and only allows an authenticated admin to save a boolean', () => {
     const app = fixture(inventory);
