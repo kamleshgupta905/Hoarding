@@ -204,7 +204,7 @@ export default function AdminPhotoModeTab({ onSiteBooked, onPreviewPhoto }) {
         try {
             const removedIds = await removePhotoModeUploads(removal.ids);
             requestId.current += 1;
-            setUploads(current => current.filter(upload => !removedIds.includes(upload.UploadId)));
+            setUploads(current => current.filter(upload => !removedIds.includes(String(upload.UploadId))));
             setBookedNotice(removedIds.length === 1 ? 'Photo deleted from Photo Mode.' : `${removedIds.length} photos cleared from Photo Mode.`);
             setError('');
             setRemoval(null);

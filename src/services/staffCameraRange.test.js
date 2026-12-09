@@ -91,12 +91,12 @@ it('clears only the confirmed photos while preserving later uploads and regular 
     const app = fixture(inventory);
     app.settings('photoMode', true);
     app.capture(0, { captureMode: 'photo' });
-    app.capture(0, { captureMode: 'photo', clientUploadId: 'second' });
+    app.capture(0, { captureMode: 'photo', clientUploadId: 'legacy_photo_2' });
     app.capture(0, { captureMode: 'photo', clientUploadId: 'arrived-later' });
     app.capture(0, { captureMode: 'review', clientUploadId: 'review' });
     expect(app.remove(['fixture', 'review']).success).toBe(false);
     expect(app.photoFeed().uploads).toHaveLength(3);
-    expect(app.remove(['fixture', 'second']).success).toBe(true);
+    expect(app.remove(['fixture', 'legacy_photo_2']).success).toBe(true);
     expect(app.photoFeed().uploads).toMatchObject([{ UploadId: 'arrived-later' }]);
     expect(app.reviewFeed().uploads).toMatchObject([{ UploadId: 'review' }]);
     expect(app.remove([]).success).toBe(false);
