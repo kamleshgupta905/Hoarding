@@ -2699,7 +2699,7 @@ function deleteHistoryItem(data) {
 function removePhotoModeUploads_(data) {
   var ids = data.uploadIds;
   if (!Array.isArray(ids) || !ids.length || ids.some(function(id) {
-    return typeof id !== 'string' || !/^[a-z0-9-]{1,90}$/i.test(id);
+    return typeof id !== 'string' || !id.trim();
   })) return res({ success: false, error: 'Select valid Photo Mode photos.' });
   ids = Array.from(new Set(ids));
   var lock = LockService.getScriptLock();
