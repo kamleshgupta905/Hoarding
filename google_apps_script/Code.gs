@@ -209,6 +209,49 @@ function doPost(e) {
   }
 }
 
+function staffCaptureLocation_(params) {
+  if (!params || params.latitude == null || params.longitude == null || !String(params.latitude).trim() || !String(params.longitude).trim()) {
+    return { success: false, error: 'Coordinates required.' };
+  }
+  var lat = Number(params.latitude), lon = Number(params.longitude);
+  if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    return { success: false, error: 'Invalid coordinates.' };
+  }
+  var key = 'staff-place-v1:' + lat.toFixed(4) + ',' + lon.toFixed(4);
+  var cache = CacheService.getScriptCache();
+  var saved = cache.get(key);
+  if (saved) return JSON.parse(saved);
+  var result = { success: true, title: '', address: '', provider: 'google' };
+  try {
+    var location = Maps.newGeocoder().setLanguage('en').reverseGeocode(lat, lon);
+    var first = location.status === 'OK' && location.results && location.results[0];
+    if (first) {
+      var components = first.address_components || [];
+      function component(type) {
+        for (var i = 0; i < components.length; i++) {
+          if (components[i].types.indexOf(type) !== -1) return components[i].long_name;
+        }
+        return '';
+      }
+      result.title = [component('locality') || component('administrative_area_level_3') || component('administrative_area_level_2'),
+        component('administrative_area_level_1'), component('country')].filter(Boolean).join(', ');
+      result.address = first.formatted_address || '';
+    }
+  } catch (error) { console.warn('Staff reverse geocode failed: ' + error.message); }
+  try {
+    var image = Maps.newStaticMap().setSize(224, 224).setZoom(16).setCenter(lat, lon)
+      .setMapType(Maps.StaticMap.Type.ROADMAP).getBlob();
+    if (image.getContentType().indexOf('image/') === 0) {
+      result.mapDataUrl = 'data:' + image.getContentType() + ';base64,' + Utilities.base64Encode(image.getBytes());
+    }
+  } catch (error) { console.warn('Staff map failed: ' + error.message); }
+  var encoded = JSON.stringify(result);
+  if ((result.address || result.mapDataUrl) && encoded.length < 95000) {
+    cache.put(key, encoded, result.address && result.mapDataUrl ? 21600 : 60);
+  }
+  return result;
+}
+
 function doGet(e) {
   var action = e && e.parameter ? e.parameter.action : '';
 
@@ -223,6 +266,7 @@ function doGet(e) {
   if (action === 'pullChanges') return pullChanges_(e.parameter.since, e.parameter.sessionToken);
   if (action === 'syncHealth') return syncHealth_();
   if (action === 'staffCameraRange') return res(staffCameraSettings_());
+  if (action === 'staffCaptureLocation') return res(staffCaptureLocation_(e.parameter));
   if (action === 'staffLinkToken') return getStaffLinkToken_(e.parameter.sessionToken);
   if (action === 'staffUploadStatus') return getStaffUploadStatus_(e.parameter.clientUploadId, e.parameter.staffToken);
   if (action === 'staffUploads' || action === 'photoModeUploads') return getStaffUploads(action === 'photoModeUploads');

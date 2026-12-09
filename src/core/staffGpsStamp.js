@@ -1,8 +1,32 @@
+import { APPS_SCRIPT_URL } from '../services/secureApi';
+
 const TILE_SIZE = 256;
 const MAP_ZOOM = 16;
 const MAP_SOURCE_SIZE = 224;
-const DETAIL_TIMEOUT_MS = 2800;
+const DETAIL_TIMEOUT_MS = 10000;
 const addressCache = new Map();
+const captureDetailsCache = new Map();
+
+export async function getStaffCaptureLocation(gps, signal, fetcher = fetch) {
+    if (!hasGpsFix(gps)) return null;
+    const key = `${gps.latitude.toFixed(4)},${gps.longitude.toFixed(4)}`;
+    if (captureDetailsCache.has(key)) return captureDetailsCache.get(key);
+    try {
+        const url = new URL(APPS_SCRIPT_URL);
+        url.search = new URLSearchParams({ action: 'staffCaptureLocation', latitude: gps.latitude, longitude: gps.longitude });
+        const response = await fetcher(url, { signal, credentials: 'omit' });
+        if (!response.ok) return null;
+        const details = await response.json();
+        if (!details.success || details.provider !== 'google') return null;
+        if (details.address && details.mapDataUrl) {
+            if (captureDetailsCache.size >= 64) captureDetailsCache.delete(captureDetailsCache.keys().next().value);
+            captureDetailsCache.set(key, details);
+        }
+        return details;
+    } catch {
+        return null;
+    }
+}
 
 export function hasGpsFix(gps) {
     return Number.isFinite(gps?.latitude) && Math.abs(gps.latitude) <= 90
@@ -42,14 +66,14 @@ function getSiteCoordinates(site = {}) {
     };
 }
 
-export async function getStaffSiteAddress(site, signal, fetcher = fetch) {
+export async function getStaffSiteAddress(site, signal, fetcher = fetch, gps) {
     const fallback = {
         title: uniqueParts([site?.City || site?.city, site?.State, site?.Country]).join(', '),
         address: uniqueParts([site?.['Site Address'] || site?.Address || site?.address,
             site?.['Location '] || site?.Location, site?.Locality || site?.Area,
             site?.PostalCode || site?.Pincode]).join(', '),
     };
-    const position = getSiteCoordinates(site || {});
+    const position = hasGpsFix(gps) ? gps : getSiteCoordinates(site || {});
     if (!hasGpsFix(position)) return fallback;
     const latitude = position.latitude.toFixed(5);
     const longitude = position.longitude.toFixed(5);
@@ -151,7 +175,7 @@ function wrapAddress(ctx, text, width) {
     return [lines[0], lines.slice(1).join(' ')].filter(Boolean).map(value => fitLine(ctx, value, width));
 }
 
-function drawMap(ctx, map) {
+function drawMap(ctx, map, googleMap) {
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(12, 12, 146, 146, 9);
@@ -171,6 +195,10 @@ function drawMap(ctx, map) {
     ctx.arc(85, 54, 6, 0, 2 * Math.PI);
     ctx.fillStyle = '#fff';
     ctx.fill();
+    if (googleMap) {
+        ctx.restore();
+        return;
+    }
     ctx.fillStyle = '#f4f8fb';
     ctx.fillRect(12, 139, 146, 19);
     ctx.fillStyle = '#182b36';
@@ -180,7 +208,7 @@ function drawMap(ctx, map) {
     ctx.restore();
 }
 
-function drawGpsCard(ctx, width, height, gps, siteInfo, place, map) {
+function drawGpsCard(ctx, width, height, gps, siteInfo, place, map, googleMap) {
     const scale = Math.min(width * (width > height ? 0.64 : 0.95) / 720, height * 0.42 / 174);
     ctx.save();
     ctx.translate(width - 733 * scale, height - 187 * scale);
@@ -189,7 +217,7 @@ function drawGpsCard(ctx, width, height, gps, siteInfo, place, map) {
     ctx.beginPath();
     ctx.roundRect(0, 0, 720, 174, 12);
     ctx.fill();
-    drawMap(ctx, map);
+    drawMap(ctx, map, googleMap);
     const textX = 174;
     const textWidth = 532;
     ctx.fillStyle = '#65dfcf';
@@ -200,7 +228,7 @@ function drawGpsCard(ctx, width, height, gps, siteInfo, place, map) {
     ctx.fillText(fitLine(ctx, place.title || siteInfo.city || siteInfo.location || 'Capture location', textWidth), textX, 50);
     ctx.font = '16px sans-serif';
     const address = place.address || uniqueParts([siteInfo.location, siteInfo.locality]).join(', ');
-    const addressLines = wrapAddress(ctx, address ? `Site address: ${address}` : 'Site address unavailable', textWidth);
+    const addressLines = wrapAddress(ctx, address ? address : `Plus Code ${getPlusCode(gps.latitude, gps.longitude)}`, textWidth);
     addressLines.forEach((line, index) => ctx.fillText(line, textX, 73 + index * 19));
     ctx.fillStyle = '#e0edf2';
     ctx.fillText(fitLine(ctx, formatCaptureTime(gps.capturedAt), textWidth), textX, 113);
@@ -212,7 +240,11 @@ function drawGpsCard(ctx, width, height, gps, siteInfo, place, map) {
     ctx.font = '14px sans-serif';
     const extras = uniqueParts([`Plus Code ${getPlusCode(gps.latitude, gps.longitude)}`, siteInfo.distance, siteInfo.facing]);
     ctx.fillText(fitLine(ctx, extras.join('  •  '), textWidth), textX, 155);
-    if (place.sourced && !map) {
+    if (place.provider === 'google' && !googleMap) {
+        ctx.fillStyle = '#c1d5dd';
+        ctx.font = '10px sans-serif';
+        ctx.fillText('Address data © Google Maps', textX, 169);
+    } else if (place.sourced && !map) {
         ctx.fillStyle = '#c1d5dd';
         ctx.font = '10px sans-serif';
         ctx.fillText('Address data © OpenStreetMap contributors', textX, 169);
@@ -249,8 +281,21 @@ export async function stampStaffGpsPhoto(blob, gps, siteInfo, site) {
     if (!hasGpsFix(gps)) throw new Error('GPS fix nahi mila. Location on karke photo dobara lein.');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS);
-    const [place, map] = await Promise.all([getStaffSiteAddress(site, controller.signal), loadMap(gps, controller.signal)])
-        .finally(() => clearTimeout(timer));
+    let place, map;
+    let googleMap = false;
+    try {
+        const details = await getStaffCaptureLocation(gps, controller.signal);
+        place = details?.address ? details : await getStaffSiteAddress(site, controller.signal, fetch, gps);
+        if (details?.mapDataUrl?.startsWith('data:image/')) {
+            try {
+                map = await createImageBitmap(await (await fetch(details.mapDataUrl)).blob());
+                googleMap = true;
+            } catch { /* Try the tile map if decoding the static map fails. */ }
+        }
+        if (!map && place.provider !== 'google') map = await loadMap(gps, controller.signal);
+    } finally {
+        clearTimeout(timer);
+    }
     const photoUrl = URL.createObjectURL(blob);
     try {
         const photo = await new Promise((resolve, reject) => {
@@ -264,7 +309,8 @@ export async function stampStaffGpsPhoto(blob, gps, siteInfo, site) {
         canvas.height = photo.naturalHeight;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(photo, 0, 0);
-        const card = drawGpsCard(ctx, canvas.width, canvas.height, gps, siteInfo, place, map);
+        const card = drawGpsCard(ctx, canvas.width, canvas.height, gps, siteInfo, place, map, googleMap);
+        if (googleMap) map.close();
         drawTargetBrackets(ctx, canvas.width, canvas.height, card.height);
         return await new Promise((resolve, reject) => {
             canvas.toBlob(stamped => stamped ? resolve(stamped) : reject(new Error('GPS stamp save nahi hua. Photo dobara lein.')), 'image/jpeg', 0.86);
