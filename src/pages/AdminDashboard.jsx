@@ -13,7 +13,7 @@ import {
     Star, FileSpreadsheet, Presentation, Loader2, AlertTriangle, Info, ArrowUpCircle,
     Edit3, ArrowRightLeft, RotateCcw
 } from 'lucide-react';
-import { verifyDailyFacing } from '../services/dailyFacingVerification';
+import { matchDailyPhoto } from '../services/dailyFacingVerification';
 import { fetchStaffRelease, STAFF_APK_URL, freshStaffDownloadUrl } from '../services/staffRelease';
 import { analyzeHoardingImage, extractSiteCoordinates, generateVisualLandmarksWithGemini, resolveTwinSiteFacingWithGemini } from '../services/aiService';
 import { saveInventoryEdit, fetchHoardings, normalizeHoarding, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
@@ -1555,7 +1555,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             } finally { inFlight = false; }
         };
         refreshStaffUploads();
-        const intervalId = setInterval(refreshStaffUploads, 30000);
+        const intervalId = setInterval(refreshStaffUploads, activeTab === 'daily-update' ? 5000 : 30000);
 
         const handleStaffPhotoUploaded = (e) => {
             if (e && e.detail) {
@@ -1577,14 +1577,16 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
         window.addEventListener('staff:photo-uploaded', handleStaffPhotoUploaded);
         window.addEventListener('storage', handleStorageChange);
+        document.addEventListener('visibilitychange', refreshStaffUploads);
 
         return () => {
             active = false;
             clearInterval(intervalId);
             window.removeEventListener('staff:photo-uploaded', handleStaffPhotoUploaded);
             window.removeEventListener('storage', handleStorageChange);
+            document.removeEventListener('visibilitychange', refreshStaffUploads);
         };
-    }, []);
+    }, [activeTab]);
 
     useEffect(() => {
         getStaffUploadLink().then(setStaffUploadLink).catch(() => {});
@@ -2729,8 +2731,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 });
 
                 // 🧠 Run deep GPS extraction & multi-tier matching (EXIF -> OCR GPS -> Vision AI -> OCR Text)
-                const initialMatch = await analyzeHoardingImage(base64Data, hoardings, currentItem.file);
-                const aiResult = await verifyDailyFacing(base64Data, initialMatch, hoardings);
+                const aiResult = await matchDailyPhoto(base64Data, hoardings, currentItem.file);
 
                 // 🎯 Resolve Target Hoarding Site with strict index & twin-facing awareness
                 const normStr = (v) => String(v || '').trim().toLowerCase();
@@ -5642,6 +5643,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 // 🏛️ If site has no Visual Landmark, auto-generate from the staff verification photo
                 let visualLandmarks = '';
                 if (reviewAction === 'approve' || reviewAction === 'historyOnly') {
+                    const savedToHistory = reviewAction === 'historyOnly' || reviewRes?.historyOnly === true || reviewRes?.result?.historyOnly === true;
                     if (!targetSite?.Visual_Landmarks) {
                         try {
                             const imgSource = corrected?.blob ? await blobToDataUrl(corrected.blob) : (upload.fileData || upload.ImageURL);
@@ -5694,11 +5696,11 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                             timestamp: Date.now(),
                             date: new Date().toISOString(),
                             gps: gpsStr,
-                            source: reviewAction === 'approve' ? 'Staff Verified Capture (Approved)' : 'Staff Verified Capture (History)',
+                            source: savedToHistory ? 'Staff Verified Capture (History)' : 'Staff Verified Capture (Approved)',
                             facing: resolvedFacing
                         });
 
-                        if (reviewAction === 'approve') {
+                        if (!savedToHistory) {
                             recordLocalSiteEdit(siteTarget, {
                                 ImageURL: cleanApprovedUrl,
                                 ...(resolvedFacing ? { Facing: resolvedFacing } : {}),
@@ -5734,6 +5736,16 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 setReviewNotice({ status: 'error', title: `${actionLabel} needs attention`, message: error.message || 'The photo was restored to the review queue.' });
             }
         })();
+    };
+
+    const removeStaffDailyPhoto = async upload => {
+        const confirmed = await appConfirm({
+            title: 'Remove staff photo from Daily Updates?',
+            message: 'An unused Drive photo goes to Trash. Photos linked in Inventory or bookings remain available there.',
+            confirmText: 'Remove photo',
+            type: 'warning',
+        });
+        if (confirmed) handleStaffReview(upload, 'reject');
     };
 
     const isImageLikeHeader = (header = '') => {
@@ -8349,6 +8361,11 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                         setDailyUploadMode={setDailyUploadMode}
                         handleDailyImageSelect={handleDailyImageSelect}
                         displayDailyImages={displayDailyImages}
+                        staffDailyPhotos={safeStaffUploads.filter(upload => upload?.Decision?.startsWith('STAFF_DAILY_')
+                            && !pendingStaffReviewIds[upload.UploadId])}
+                        onPreviewStaffPhoto={upload => setPreviewHoarding({ ...upload, Location: upload.ApprovedSite || 'Staff photo' })}
+                        onOpenStaffReview={() => setActiveTab('staff-review')}
+                        onRemoveStaffPhoto={removeStaffDailyPhoto}
                         processImagesWithAI={processImagesWithAI}
                         isBatchRematchingDaily={isBatchRematchingDaily}
                         reMatchAllMultiFacingCards={reMatchAllMultiFacingCards}

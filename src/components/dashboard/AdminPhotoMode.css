@@ -62,6 +62,9 @@
 .admin-camera-switch[aria-checked="true"] .admin-camera-switch-track::after { transform: translateX(18px); }
 
 .admin-photo-mode { padding: clamp(18px, 2.6vw, 32px) clamp(16px, 3vw, 38px) 32px; }
+.staff-daily-photos { margin-bottom: 24px; }
+.staff-daily-photos h2 { margin: 0; color: #0f172a; font-size: 1.15rem; }
+.staff-daily-photos p { color: #475569; font-size: .86rem; }
 .admin-photo-heading, .admin-photo-dialog header {
     display: flex;
     align-items: center;

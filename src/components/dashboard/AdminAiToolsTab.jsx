@@ -7,6 +7,15 @@ import {
 import { appConfirm } from '../ToastContext';
 import { extractSiteCoordinates } from '../../services/aiService';
 import { calculateDistance } from '../../services/geoService';
+import { getImageUrl } from '../../services/dataService';
+import './AdminPhotoMode.css';
+
+const staffDailyStatus = {
+    AUTO_APPROVED: 'Auto-updated',
+    APPROVED: 'Photo updated',
+    HISTORY_ONLY: 'Saved to History',
+    REVIEW_REQUIRED: 'Needs review',
+};
 
 const AdminAiToolsTab = ({
     isDragging,
@@ -17,6 +26,10 @@ const AdminAiToolsTab = ({
     setDailyUploadMode,
     handleDailyImageSelect,
     displayDailyImages,
+    staffDailyPhotos,
+    onPreviewStaffPhoto,
+    onOpenStaffReview,
+    onRemoveStaffPhoto,
     processImagesWithAI,
     isBatchRematchingDaily,
     reMatchAllMultiFacingCards,
@@ -46,6 +59,30 @@ const AdminAiToolsTab = ({
             transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
             className="dashboard-view"
         >
+            <section aria-labelledby="daily-staff-photos" className="staff-daily-photos">
+                <h2 id="daily-staff-photos">Staff photos</h2>
+                {staffDailyPhotos.length === 0 && <p>No staff photos in Daily Updates yet.</p>}
+                <div className="admin-photo-grid">
+                    {staffDailyPhotos.map(upload => (
+                        <article key={upload.UploadId} className="admin-photo-card">
+                            <button type="button" className="admin-photo-preview" aria-label="Open staff photo" onClick={() => onPreviewStaffPhoto(upload)}>
+                                <img src={getImageUrl(upload)} alt="GPS-stamped staff photo" loading="lazy" />
+                            </button>
+                            <div className="admin-photo-details">
+                                <strong>{staffDailyStatus[upload.Status] || upload.Status}</strong>
+                                <span>{upload.ApprovedSite || (upload.SuggestedSite ? `Suggested site: ${upload.SuggestedSite}` : 'Site confirmation needed')}</span>
+                                {upload.MatchedSiteId && <span>Site ID {upload.MatchedSiteId}</span>}
+                                <span>{upload.CapturedAt ? new Date(upload.CapturedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : ''}
+                                    {upload.SuggestedDistanceM !== '' && upload.SuggestedDistanceM != null && ` · ${upload.SuggestedDistanceM} m`}</span>
+                                <div className="admin-photo-actions">
+                                    {upload.Status === 'REVIEW_REQUIRED' && <button type="button" className="admin-photo-refresh" onClick={onOpenStaffReview}>Open Review</button>}
+                                    <button type="button" className="admin-photo-delete" onClick={() => onRemoveStaffPhoto(upload)}><Trash2 size={15} /> Delete</button>
+                                </div>
+                            </div>
+                        </article>
+                    ))}
+                </div>
+            </section>
             <div
                 className={`upload-zone-container ${isDragging ? 'dragging' : ''}`}
                 onDragOver={onDragOver}

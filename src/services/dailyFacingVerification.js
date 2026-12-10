@@ -1,6 +1,29 @@
-import { verifyFacingCandidates } from './pairwiseFacingVerification';
+import { analyzeHoardingImage } from './aiService';
+import { compareFacingPair, verifyFacingCandidates } from './pairwiseFacingVerification';
 const slOf = site => String(site?.SL || site?.['S. No.'] || site?.['SL NO'] || '').trim();
 const facingOf = site => site?.Facing || site?.['Traffic View'] || '';
+
+export async function matchDailyPhoto(image, sites, file, options) {
+  const match = await analyzeHoardingImage(image, sites, file, options);
+  return verifyDailyFacing(image, match, sites);
+}
+
+export async function matchStaffDailyPhoto(image, sites, gps, radius) {
+  const match = await matchDailyPhoto(image, sites, null, { liveGps: gps });
+  const distance = Number(match?.distanceM);
+  const siteId = String(match?.site?._SiteID || '').trim();
+  if (!siteId || match.distanceM == null || !Number.isFinite(distance) || distance > radius || match.visibleCount > 1) return null;
+  if (match.twinCandidates?.length > 10) return null;
+  let referenceVerified = match.referenceVerified === true;
+  if (!referenceVerified && distance > 50) {
+    referenceVerified = Boolean(await compareFacingPair(image, { site: match.site }));
+    if (!referenceVerified) return null;
+  }
+  const comparedSiteIds = match.twinCandidates?.length > 1
+    ? match.twinCandidates.map(candidate => String(sites[candidate.index]?._SiteID || '').trim()).filter(Boolean)
+    : [siteId];
+  return { siteId, referenceVerified, comparedSiteIds };
+}
 
 // Run the same reference comparison as Re-Match Ref before a daily proof is synced.
 export async function verifyDailyFacing(image, match, sites) {
