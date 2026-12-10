@@ -5643,7 +5643,6 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 // 🏛️ If site has no Visual Landmark, auto-generate from the staff verification photo
                 let visualLandmarks = '';
                 if (reviewAction === 'approve' || reviewAction === 'historyOnly') {
-                    const savedToHistory = reviewAction === 'historyOnly' || reviewRes?.historyOnly === true || reviewRes?.result?.historyOnly === true;
                     if (!targetSite?.Visual_Landmarks) {
                         try {
                             const imgSource = corrected?.blob ? await blobToDataUrl(corrected.blob) : (upload.fileData || upload.ImageURL);
@@ -5673,6 +5672,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 });
 
                 if (reviewAction === 'approve' || reviewAction === 'historyOnly') {
+                    const savedToHistory = reviewAction === 'historyOnly' || reviewRes?.historyOnly === true || reviewRes?.result?.historyOnly === true;
                     const returnedDriveUrl = reviewRes?.imageUrl || reviewRes?.fileUrl || reviewRes?.result?.imageUrl || upload.ImageURL || '';
                     const cleanApprovedUrl = getDirectDriveLink(returnedDriveUrl) || returnedDriveUrl;
                     const siteTarget = targetSite || {
