@@ -88,7 +88,24 @@ async function normalizeNativePhoto(file) {
     }
 }
 
-function useStaffSync(settings, online) {
+async function matchDailyCapture(image, sites, item) {
+    if (!item.dailyAutoMatch || !Array.isArray(sites) || !sites.length
+        || !Number.isFinite(item.accuracy) || item.accuracy < 0 || item.accuracy > 50) return null;
+    let timeout;
+    try {
+        return await Promise.race([
+            import('../services/dailyFacingVerification').then(({ matchStaffDailyPhoto }) =>
+                matchStaffDailyPhoto(image, sites, item, STAFF_CAPTURE_RADIUS_METERS)),
+            new Promise(resolve => { timeout = setTimeout(() => resolve(null), 30000); }),
+        ]);
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+function useStaffSync(settings, online, sites) {
     const [pending, setPending] = useState(0);
     const [syncing, setSyncing] = useState(false);
     const [failed, setFailed] = useState(false);
@@ -116,15 +133,21 @@ function useStaffSync(settings, online) {
                 requested.current = true;
                 const results = await Promise.allSettled(batch.map(async item => {
                     attempted.add(item.id);
-                    const { stamp, id, ...saved } = item;
+                    const { stamp, id, dailyMatch, ...saved } = item;
                     const { blob: rawBlob, ...details } = saved;
                     let blob = rawBlob;
                     if (stamp) {
                         blob = await stampStaffGpsPhoto(blob, item, stamp.siteInfo, stamp.site);
                         await enqueueStaffPhoto({ ...item, blob, stamp: undefined });
                     }
+                    const fileData = await blobToDataUrl(blob);
+                    const match = dailyMatch === undefined
+                        ? await matchDailyCapture(fileData, sites.current, item) : dailyMatch;
+                    if (item.dailyAutoMatch && dailyMatch === undefined) {
+                        await enqueueStaffPhoto({ ...item, blob, stamp: undefined, dailyMatch: match });
+                    }
                     const payload = {
-                        ...details, clientUploadId: id, fileData: await blobToDataUrl(blob), mimeType: 'image/jpeg',
+                        ...details, dailyMatch: match, clientUploadId: id, fileData, mimeType: 'image/jpeg',
                         captureMode: details.captureMode || 'review', orientationNormalized: true, status: 'REVIEW_REQUIRED',
                     };
                     const completed = await retryStaffPhotoUpload(() => uploadStaffPhoto(payload), () =>
@@ -142,7 +165,7 @@ function useStaffSync(settings, online) {
             setSyncing(false);
             setFailed(hasFailure);
         }
-    }, [settings]);
+    }, [settings, sites]);
 
     useEffect(() => {
         migrateLegacyStaffQueue().then(countPendingStaffPhotos).then(count => {
@@ -189,7 +212,7 @@ export default function StaffUpload() {
     const captureLock = useRef(false);
     const noticeTimer = useRef(null);
     const desktop = isDesktop();
-    const { pending, syncing, failed, save, sync } = useStaffSync(settingsRef, online && settingsReady && !desktop);
+    const { pending, syncing, failed, save, sync } = useStaffSync(settingsRef, online && settingsReady && !desktop, sites);
     const cameraEnabled = settingsReady && settings.active && !desktop;
 
     useEffect(() => {
@@ -433,6 +456,7 @@ export default function StaffUpload() {
             const item = {
                 id: createOperationId(), blob, capturedAt, latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy,
                 captureMode: current.photoMode ? 'photo' : 'review',
+                dailyAutoMatch: Boolean(!current.photoMode && withinRange),
                 aiDecision: current.photoMode ? 'PHOTO_MODE' : withinRange ? 'STAFF_GPS_REVIEW' : 'STAFF_OUTSIDE_300M_REVIEW',
                 distance, matchedSite, siteFacing,
                 sl: String(site?.SL || site?.['S. No.'] || ''),

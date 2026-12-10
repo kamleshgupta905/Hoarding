@@ -1,9 +1,28 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { verifyDailyFacing } from './dailyFacingVerification';
-import { verifyFacingCandidates } from './pairwiseFacingVerification';
-vi.mock('./pairwiseFacingVerification',()=>({verifyFacingCandidates:vi.fn()}));
+import { matchStaffDailyPhoto, verifyDailyFacing } from './dailyFacingVerification';
+import { analyzeHoardingImage } from './aiService';
+import { compareFacingPair, verifyFacingCandidates } from './pairwiseFacingVerification';
+vi.mock('./aiService', () => ({ analyzeHoardingImage: vi.fn() }));
+vi.mock('./pairwiseFacingVerification',()=>({compareFacingPair:vi.fn(),verifyFacingCandidates:vi.fn()}));
 afterEach(()=>vi.resetAllMocks());
 const site = (sl,facing)=>({SL:String(sl),Facing:facing,Location:`Site ${sl}`,_SiteID:`site-${sl}`});
+it('passes device GPS into Daily Updates matching and requires a reference for a distant candidate', async () => {
+  const sites = [site(166, 'Meerut')];
+  const gps = { latitude: 28.98, longitude: 77.7 };
+  analyzeHoardingImage.mockResolvedValue({ site: sites[0], distanceM: 175 });
+  compareFacingPair.mockResolvedValueOnce(null).mockResolvedValueOnce({ score: 95 });
+  await expect(matchStaffDailyPhoto('proof', sites, gps, 300)).resolves.toBeNull();
+  await expect(matchStaffDailyPhoto('proof', sites, gps, 300)).resolves.toEqual({
+    siteId: 'site-166', referenceVerified: true, comparedSiteIds: ['site-166'],
+  });
+  expect(analyzeHoardingImage).toHaveBeenCalledWith('proof', sites, null, { liveGps: gps });
+});
+
+it('does not accept even a reference match that falls outside 300 m', async () => {
+  const sites = [site(166, 'Meerut')];
+  analyzeHoardingImage.mockResolvedValue({ site: sites[0], distanceM: 301, referenceVerified: true });
+  await expect(matchStaffDailyPhoto('proof', sites, {}, 300)).resolves.toBeNull();
+});
 it.each([
   {ids:[196,197,198],wrong:196,correct:198,facings:['Modipuram','Begum Bridge','Modipuram'],distances:[159,219,219]},
   {ids:[100,101,102],wrong:102,correct:100,facings:['Tej Garhi','Tej Garhi','PVS Mall'],distances:[16,240,240]}

@@ -1350,7 +1350,7 @@ function saveSheetGrid(data) {
 var STAFF_UPLOAD_HEADERS = [
   'UploadId', 'CapturedAt', 'ReceivedAt', 'Latitude', 'Longitude', 'ImageURL',
   'Status', 'SuggestedSite', 'SuggestedDistanceM', 'NearbySites', 'Decision',
-  'ApprovedSite', 'ReviewedAt', 'PreviousImageURL', 'OrientationNormalized'
+  'ApprovedSite', 'ReviewedAt', 'PreviousImageURL', 'OrientationNormalized', 'MatchedSiteId'
 ];
 
 function getStaffUploadsSheet() {
@@ -1426,6 +1426,7 @@ function findNearbyHoardings(latitude, longitude, maxDistance) {
   var idxLng = headers.findIndex(function(h) { return cleanFull(h).indexOf('long') === 0; });
   var idxLatLong = headers.findIndex(function(h) { return cleanFull(h) === 'latlong'; });
   var idxDeleted = headers.indexOf('_DeletedAt');
+  var idxSiteId = headers.indexOf('_SiteID');
   if (idxSite === -1 || ((idxLat === -1 || idxLng === -1) && idxLatLong === -1)) return [];
 
   var nearby = [];
@@ -1444,6 +1445,9 @@ function findNearbyHoardings(latitude, longitude, maxDistance) {
       nearby.push({
         siteName: values[i][idxSite],
         city: idxCity === -1 ? '' : values[i][idxCity],
+        siteId: String(values[i][idxSiteId] || '').trim(),
+        rowIndex: i + 1,
+        exactDistanceM: distance,
         distanceM: Math.round(distance)
       });
     }
@@ -1628,6 +1632,99 @@ function updateSitePhotoFromStaff(siteName, imageUrl, historyOnly, siteStatus, v
   return { success: true, imageUrl: imageUrl || '', previousImageUrl: previousImage || '', rowIndex: rowIndex };
 }
 
+function saveStaffDailyPhoto_(data, imageUrl, latitude, longitude, accuracy, uploadId) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var nearby = findNearbyHoardings(latitude, longitude, CONFIG.STAFF_CAPTURE_RADIUS_METERS);
+    var match = data.dailyMatch || {};
+    var candidates = nearby.filter(function(site) { return site.siteId && site.siteId === match.siteId; });
+    var candidate = candidates.length === 1 ? candidates[0] : null;
+    var precise = accuracy !== null && accuracy >= 0 && accuracy <= CONFIG.STAFF_MAX_AUTO_ACCURACY_METERS;
+    var captureTime = new Date(data.capturedAt).getTime();
+    var referenceVerified = match.referenceVerified === true && Array.isArray(match.comparedSiteIds)
+      && new Set(nearby.map(function(site) { return site.siteId; })).size === nearby.length
+      && nearby.every(function(site) { return site.siteId && match.comparedSiteIds.indexOf(site.siteId) !== -1; });
+    var closeAndUnique = candidate && nearby.length === 1 && candidate.exactDistanceM <= CONFIG.STAFF_AUTO_MATCH_METERS;
+    var updated = null;
+    if (!staffCameraSettings_().photoMode && candidate && precise && isFinite(captureTime)
+        && captureTime > 0 && captureTime <= Date.now() + 300000 && (closeAndUnique || referenceVerified)) {
+      updated = writeStaffDailySitePhoto_(candidate, imageUrl, captureTime, uploadId);
+    }
+    var status = updated ? (updated.historyOnly ? 'HISTORY_ONLY' : 'AUTO_APPROVED') : 'REVIEW_REQUIRED';
+    var decision = updated ? (updated.historyOnly ? 'STAFF_DAILY_HISTORY' : 'STAFF_DAILY_AUTO') : 'STAFF_DAILY_REVIEW';
+    var suggested = updated ? candidate : nearby[0];
+    var uploadSheet = getStaffUploadsSheet();
+    var uploadHeaders = uploadSheet.getRange(1, 1, 1, uploadSheet.getLastColumn()).getValues()[0];
+    var record = {
+      UploadId: uploadId, CapturedAt: data.capturedAt || new Date().toISOString(), ReceivedAt: new Date().toISOString(),
+      Latitude: latitude, Longitude: longitude, ImageURL: imageUrl, Status: status, Decision: decision,
+      SuggestedSite: suggested ? suggested.siteName : '', SuggestedDistanceM: suggested ? suggested.distanceM : '',
+      NearbySites: JSON.stringify(nearby.slice(0, 8)), ApprovedSite: updated ? candidate.siteName : '',
+      ReviewedAt: updated ? new Date().toISOString() : '', PreviousImageURL: updated ? updated.previousImage : '',
+      OrientationNormalized: data.orientationNormalized ? 'TRUE' : '', MatchedSiteId: updated ? candidate.siteId : ''
+    };
+    uploadSheet.appendRow(uploadHeaders.map(function(header) { return record[header] == null ? '' : record[header]; }));
+    SpreadsheetApp.flush();
+    if (updated) bumpChangeVersion_('staff:daily-photo', uploadId);
+    return res({ success: true, uploadId: uploadId, status: status });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function writeStaffDailySitePhoto_(candidate, imageUrl, capturedAt, uploadId, saveHistoryOnly) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var idIndex = headers.indexOf('_SiteID');
+  var deletedIndex = headers.indexOf('_DeletedAt');
+  var imgIndex = findImageColumn(headers);
+  var historyIndex = findHistoryColumn(headers);
+  if (idIndex === -1 || imgIndex === -1 || historyIndex === -1) return null;
+  var stampIndex = headers.indexOf('_StaffMainPhoto');
+  if (stampIndex === -1) {
+    stampIndex = headers.length;
+    if (stampIndex >= sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), 1);
+    sheet.getRange(1, stampIndex + 1, 1, 1).setValues([['_StaffMainPhoto']]);
+    headers.push('_StaffMainPhoto');
+  }
+  var range = sheet.getRange(candidate.rowIndex, 1, 1, headers.length);
+  var row = range.getValues()[0];
+  if (String(row[idIndex]).trim() !== candidate.siteId || row[deletedIndex]) return null;
+  var previous = String(row[imgIndex] || '').trim();
+  var history = normalizeHistoryString_(row[historyIndex]);
+  var historyItems = history ? history.split(',') : [];
+  if (previous === imageUrl) return { historyOnly: false, previousImage: '' };
+  if (historyItems.some(function(item) { return item.split('|')[0] === imageUrl; })) {
+    return { historyOnly: true, previousImage: '' };
+  }
+  var previousStamp = {};
+  try { previousStamp = JSON.parse(row[stampIndex] || '{}') || {}; } catch (err) {}
+  var previousCapture = previousStamp.url === previous ? Number(previousStamp.capturedAt) : 0;
+  var historyOnly = saveHistoryOnly === true || (!!previous && previousCapture > capturedAt);
+  var superseded = historyOnly ? imageUrl : previous;
+  var archiveTime = historyOnly ? capturedAt : (previousCapture || Date.now());
+  if (superseded && !historyItems.some(function(item) { return item.split('|')[0] === superseded; })) {
+    historyItems.push(superseded + '|' + archiveTime);
+  }
+  // Preserve formulas when committing photo, history and sync metadata together.
+  var formulas = range.getFormulas()[0];
+  row = row.map(function(value, index) { return formulas[index] || value; });
+  row[historyIndex] = historyItems.join(',');
+  if (!historyOnly) {
+    findAllImageColumns(headers).forEach(function(index) { row[index] = imageUrl; });
+    row[stampIndex] = JSON.stringify({ url: imageUrl, capturedAt: capturedAt });
+  }
+  var versionIndex = headers.indexOf('_RowVersion');
+  var updatedIndex = headers.indexOf('_UpdatedAt');
+  var operationIndex = headers.indexOf('_LastOperationID');
+  if (versionIndex !== -1) row[versionIndex] = Number(row[versionIndex] || 0) + 1;
+  if (updatedIndex !== -1) row[updatedIndex] = new Date().toISOString();
+  if (operationIndex !== -1) row[operationIndex] = uploadId;
+  range.setValues([row]);
+  return { historyOnly: historyOnly, previousImage: historyOnly ? '' : previous };
+}
+
 function staffUploadPhoto(data) {
   var settings = staffCameraSettings_();
   if (!settings.active) return res({ success: false, retryable: false, error: 'Staff Camera has been disabled by the admin.' });
@@ -1661,6 +1758,8 @@ function staffUploadPhoto(data) {
     return res({ success: false, retryable: false, error: 'Staff photo is outside the 300 m range of a registered hoarding.' });
   }
   var matchedSite = String(data.matchedSite || '').trim();
+  var uploadId = String(data.clientUploadId || data.uploadId || '').trim() || Utilities.getUuid();
+  var dailyAutoMatch = data.dailyAutoMatch === true && data.captureMode === 'review';
   var siteStatus = String(data.siteStatus || '').trim();
   var matchOpts = {
     sl: String(data.sl || '').trim(),
@@ -1670,9 +1769,12 @@ function staffUploadPhoto(data) {
   var imageUrl = uploadImageToDrive({
     fileData: data.fileData,
     mimeType: data.mimeType || 'image/jpeg',
-    siteName: matchedSite || 'Staff_Capture'
+    siteName: matchedSite || 'Staff_Capture',
+    fileName: dailyAutoMatch ? 'Staff_Capture_' + uploadId + '.jpg' : ''
   });
   if (!imageUrl) return res({ success: false, error: 'Photo upload failed' });
+
+  if (dailyAutoMatch) return saveStaffDailyPhoto_(data, imageUrl, latitude, longitude, accuracy, uploadId);
 
   var withinAutoRadius = nearby.filter(function(item) { return item.distanceM <= CONFIG.STAFF_AUTO_MATCH_METERS; });
   var suggested = nearby.length ? nearby[0] : null;
@@ -1739,7 +1841,6 @@ function staffUploadPhoto(data) {
     }
   }
 
-  var uploadId = String(data.clientUploadId || data.uploadId || '').trim() || Utilities.getUuid();
   var capturedAt = data.capturedAt || new Date().toISOString();
   getStaffUploadsSheet().appendRow([
     uploadId, capturedAt, new Date().toISOString(), latitude === null ? '' : latitude,
@@ -1754,8 +1855,6 @@ function staffUploadPhoto(data) {
 }
 
 function reviewStaffUpload(data) {
-  // A rejected row shifts every later upload, including one being booked.
-  if (data.reviewAction !== 'reject') return reviewStaffUploadRow_(data);
   var lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
@@ -1779,7 +1878,8 @@ function reviewStaffUploadRow_(data) {
   var idxCaptured = headers.indexOf('CapturedAt');
   var rowIndex = -1;
   for (var i = 1; i < values.length; i++) {
-    if (values[i][idxId] === data.uploadId || (data.capturedAt && idxCaptured !== -1 && String(values[i][idxCaptured]) === String(data.capturedAt))) {
+    if ((data.uploadId && String(values[i][idxId]) === String(data.uploadId))
+        || (!data.uploadId && data.capturedAt && idxCaptured !== -1 && String(values[i][idxCaptured]) === String(data.capturedAt))) {
       rowIndex = i + 1;
       break;
     }
@@ -1816,8 +1916,14 @@ function reviewStaffUploadRow_(data) {
     return res({ success: false, error: 'Open Photo Mode to manage this photo.' });
   }
   var action = data.reviewAction;
+  if (values[rowIndex - 1][idxStatus] === 'STAFF_DELETED') {
+    return res(action === 'reject' ? { success: true, action: 'reject', deleted: true,
+      driveTrashed: trashUnusedPhotoUrls_([values[rowIndex - 1][idxImage]]) } : { success: false, error: 'This photo was removed.' });
+  }
   var siteName = String(data.siteName || '').trim();
+  var fromDaily = values[rowIndex - 1][idxDecision] === 'STAFF_DAILY_REVIEW';
   var previousImage = '';
+  var historyOnly = action === 'historyOnly';
   var imageUrl = values[rowIndex - 1][idxImage];
   if ((action === 'approve' || action === 'historyOnly') && data.fileData) {
     imageUrl = uploadImageToDrive({
@@ -1829,43 +1935,48 @@ function reviewStaffUploadRow_(data) {
     values[rowIndex - 1][idxImage] = imageUrl;
   }
   if (action === 'reject') {
-    // 🗑️ PERMANENTLY TRASH / DELETE FROM GOOGLE DRIVE
-    if (imageUrl) {
-      try {
-        var fileIdMatch = String(imageUrl).match(/[-\w]{25,}/);
-        if (fileIdMatch && fileIdMatch[0]) {
-          DriveApp.getFileById(fileIdMatch[0]).setTrashed(true);
-        }
-      } catch (err) {
-        logDebug('Could not trash rejected image file from Drive: ' + err);
-      }
-    }
-    // 🗑️ PERMANENTLY REMOVE FROM STAFF UPLOADS SHEET
-    sheet.deleteRow(rowIndex);
+    var removed = values[rowIndex - 1];
+    removed[idxStatus] = 'STAFF_DELETED';
+    removed[idxReviewed] = new Date().toISOString();
+    sheet.getRange(rowIndex, 1, 1, headers.length).setValues([removed]);
+    SpreadsheetApp.flush();
+    var trashed = trashUnusedPhotoUrls_([imageUrl]);
     bumpChangeVersion_('staff:reject-photo', data.uploadId);
-    return res({ success: true, action: 'reject', deleted: true });
+    return res({ success: true, action: 'reject', deleted: true, driveTrashed: trashed });
   }
 
   if (action === 'approve' || action === 'historyOnly') {
     if (!siteName) return res({ success: false, error: 'Select a site first' });
-    var result = updateSitePhotoFromStaff(siteName, imageUrl, action === 'historyOnly', data.siteStatus, data.visualLandmarks, {
-      sl: data.sl || '',
-      siteId: data.siteId || '',
-      facing: data.facing || ''
-    });
-    if (!result.success) return res(result);
-    previousImage = result.previousImageUrl || '';
+    if (fromDaily && data.siteId) {
+      var target = findSiteRowById_(data.siteId);
+      if (!target) return res({ success: false, error: 'Selected site could not be found.' });
+      var actualCaptureTime = new Date(values[rowIndex - 1][idxCaptured]).getTime();
+      var dailyResult = writeStaffDailySitePhoto_({ siteId: String(data.siteId), rowIndex: target.row }, imageUrl,
+        isFinite(actualCaptureTime) ? actualCaptureTime : Date.now(), data.uploadId, historyOnly);
+      if (!dailyResult) return res({ success: false, error: 'Could not update the selected site photo.' });
+      historyOnly = dailyResult.historyOnly;
+      previousImage = dailyResult.previousImage;
+    } else {
+      var result = updateSitePhotoFromStaff(siteName, imageUrl, historyOnly, data.siteStatus, data.visualLandmarks, {
+        sl: data.sl || '', siteId: data.siteId || '', facing: data.facing || ''
+      });
+      if (!result.success) return res(result);
+      previousImage = result.previousImageUrl || '';
+    }
   }
 
   var reviewedRow = values[rowIndex - 1].slice();
-  reviewedRow[idxStatus] = action === 'approve' ? 'APPROVED' : 'HISTORY_ONLY';
-  reviewedRow[idxDecision] = action === 'approve' ? 'MANUAL_APPROVAL' : 'MANUAL_HISTORY_ONLY';
+  reviewedRow[idxStatus] = historyOnly ? 'HISTORY_ONLY' : 'APPROVED';
+  reviewedRow[idxDecision] = fromDaily ? (historyOnly ? 'STAFF_DAILY_HISTORY' : 'STAFF_DAILY_APPROVED')
+    : (historyOnly ? 'MANUAL_HISTORY_ONLY' : 'MANUAL_APPROVAL');
+  var idxMatchedId = headers.indexOf('MatchedSiteId');
+  if (idxMatchedId !== -1 && data.siteId) reviewedRow[idxMatchedId] = data.siteId;
   reviewedRow[idxApproved] = siteName;
   reviewedRow[idxReviewed] = new Date().toISOString();
   reviewedRow[idxPrevious] = previousImage;
   sheet.getRange(rowIndex, 1, 1, headers.length).setValues([reviewedRow]);
   if (action === 'approve' || action === 'historyOnly') bumpChangeVersion_('staff:review-photo', data.uploadId);
-  return res({ success: true, imageUrl: imageUrl || '' });
+  return res({ success: true, imageUrl: imageUrl || '', historyOnly: historyOnly });
 }
 
 function getStaffUploads(photoMode) {
@@ -1881,7 +1992,7 @@ function getStaffUploads(photoMode) {
   uploads.reverse();
   if (!photoMode) {
     return res({ success: true, uploads: uploads.filter(function(item) {
-      return String(item.Status).indexOf('PHOTO_MODE') !== 0;
+      return String(item.Status).indexOf('PHOTO_MODE') !== 0 && item.Status !== 'STAFF_DELETED';
     }).slice(0, 250) });
   }
   return res({ success: true, uploads: uploads.filter(function(item) {
@@ -2674,7 +2785,7 @@ function deleteHistoryItem(data) {
     }
     var targetFileId = extractFileId(data.imageUrl);
 
-    var items = currentHistory.split(',');
+    var items = normalizeHistoryString_(currentHistory).split(',').filter(Boolean);
     var filteredItems = items.filter(function(item) {
       var itemUrl = item.split('|')[0].trim();
       if (!data.imageUrl) return true;
@@ -2683,10 +2794,14 @@ function deleteHistoryItem(data) {
       return item.indexOf(data.imageUrl) === -1;
     });
 
+    if (!hasLock) return res({ success: false, error: 'Photo history is busy. Please retry.' });
+    var retained = new Set(filteredItems);
+    var removedUrls = items.filter(function(item) { return !retained.has(item); }).map(function(item) { return item.split('|')[0].trim(); });
     sheet.getRange(rowIndex, idxHistory + 1).setValue(normalizeHistoryString_(filteredItems.join(',')));
     SpreadsheetApp.flush();
+    var trashed = trashUnusedPhotoUrls_(removedUrls);
     bumpChangeVersion_('deleteHistoryItem', data.operationId || '');
-    return res({ success: true, message: 'History item removed' });
+    return res({ success: true, message: 'History item removed', driveTrashed: trashed });
   } catch (err) {
     return res({ success: false, error: err.toString() });
   } finally {
@@ -2727,8 +2842,10 @@ function removePhotoModeUploads_(data) {
       changed = true;
     });
     SpreadsheetApp.flush();
+    var deletedImageIndex = headers.indexOf('ImageURL');
+    var trashed = trashUnusedPhotoUrls_(targets.map(function(item) { return item.row[deletedImageIndex]; }));
     if (changed) bumpChangeVersion_('staff:remove-photo-mode', '');
-    return res({ success: true, removedIds: ids });
+    return res({ success: true, removedIds: ids, driveTrashed: trashed });
   } finally {
     lock.releaseLock();
   }
@@ -3167,39 +3284,69 @@ function trashDriveFileById_(fileId) {
   return false;
 }
 
+function trashUnusedPhotoUrls_(urls) {
+  var fileIds = new Set(urls.map(function(url) {
+    return /^https:\/\/(?:drive\.google\.com|drive\.usercontent\.google\.com|lh[0-9]+\.googleusercontent\.com)\//i.test(String(url || ''))
+      ? extractDriveFileId_(String(url)) : null;
+  }).filter(Boolean));
+  if (!fileIds.size) return 0;
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var master = ss.getSheetByName(CONFIG.SHEET_NAME);
+  if (!master) return 0;
+  var staff = getStaffUploadsSheet();
+  var staffRows = staff.getDataRange().getValues();
+  var statusIndex = staffRows[0].indexOf('Status');
+  var staffImageIndex = staffRows[0].indexOf('ImageURL');
+  var bookingSheets = ss.getSheets().filter(function(sheet) {
+    return /bookings?|campaigns?|clients?/i.test(sheet.getName()) && sheet.getName() !== CONFIG.SHEET_NAME;
+  });
+  var protectedValues = [master].concat(bookingSheets).map(function(sheet) {
+    var range = sheet.getDataRange();
+    var values = range.getValues();
+    var formulas = range.getFormulas();
+    var headers = values[0];
+    var deletedIndex = headers.indexOf('_DeletedAt');
+    var stampIndex = headers.indexOf('_StaffMainPhoto');
+    return values.slice(1).map(function(row, rowIndex) {
+      if (row[deletedIndex]) return '';
+      return row.map(function(value, index) {
+        return index === stampIndex ? '' : [value, formulas[rowIndex + 1][index]].join('\n');
+      }).join('\n');
+    });
+  }).flat();
+  staffRows.slice(1).forEach(function(row) {
+    if (['PHOTO_MODE', 'PHOTO_MODE_BOOKED', 'REVIEW_REQUIRED'].indexOf(row[statusIndex]) !== -1) {
+      protectedValues.push(String(row[staffImageIndex] || ''));
+    }
+  });
+
+  var trashed = new Set();
+  fileIds.forEach(function(id) {
+    if (!protectedValues.some(function(value) { return value.indexOf(id) !== -1; }) && trashDriveFileById_(id)) trashed.add(id);
+  });
+  if (trashed.size) {
+    staffRows.slice(1).forEach(function(row, index) {
+      if (['AUTO_APPROVED', 'APPROVED', 'HISTORY_ONLY'].indexOf(row[statusIndex]) !== -1
+          && trashed.has(extractDriveFileId_(row[staffImageIndex]))) {
+        staff.getRange(index + 2, statusIndex + 1, 1, 1).setValues([['STAFF_DELETED']]);
+      }
+    });
+  }
+  return trashed.size;
+}
+
 /**
  * 🗑️ Trash all Drive images associated with a single site row (ImageURL, IMAGE 1, ExecutionHistory)
  */
 function trashSiteImages_(rowValues, headers) {
   if (!rowValues || !headers) return 0;
-  var trashedCount = 0;
-  try {
-    for (var c = 0; c < headers.length; c++) {
-      var h = cleanFull(headers[c]);
-      var val = String(rowValues[c] || '');
-      if (!val) continue;
-
-      if (h === 'imageurl' || h === 'image1' || h === 'photo' || h === 'photourl') {
-        var fId = extractDriveFileId_(val);
-        if (fId && trashDriveFileById_(fId)) trashedCount++;
-      } else if (h === 'executionhistory' || h === 'history') {
-        var matches = val.match(/(?:https:\/\/lh3\.googleusercontent\.com\/d\/|\/d\/|[?&]id=)([a-zA-Z0-9_-]{25,})/g);
-        if (matches) {
-          var seenIds = {};
-          matches.forEach(function(m) {
-            var extracted = extractDriveFileId_(m);
-            if (extracted && !seenIds[extracted]) {
-              seenIds[extracted] = true;
-              if (trashDriveFileById_(extracted)) trashedCount++;
-            }
-          });
-        }
-      }
-    }
-  } catch (err) {
-    logDebug('TRASH SITE IMAGES ERROR: ' + err.toString());
+  var urls = findAllImageColumns(headers).map(function(index) { return rowValues[index]; });
+  var historyIndex = findHistoryColumn(headers);
+  if (historyIndex !== -1) {
+    normalizeHistoryString_(rowValues[historyIndex]).split(',').forEach(function(item) { urls.push(item.split('|')[0]); });
   }
-  return trashedCount;
+  return trashUnusedPhotoUrls_(urls);
 }
 
 /**
@@ -4293,6 +4440,7 @@ function syncDrivePhotosByGpsAndFacing_(data) {
 
     var fullName = f.getName();
     if (!/\.(png|jpg|jpeg|webp)$/i.test(fullName)) return;
+    if (/^(Staff_Capture|Photo_Mode)_/i.test(fullName)) return;
 
     var cleanName = fullName.replace(/\.(png|jpg|jpeg|webp)$/i, "");
     
