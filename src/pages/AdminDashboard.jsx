@@ -16,7 +16,7 @@ import {
 import { matchDailyPhoto } from '../services/dailyFacingVerification';
 import { fetchStaffRelease, STAFF_APK_URL, freshStaffDownloadUrl } from '../services/staffRelease';
 import { analyzeHoardingImage, extractSiteCoordinates, generateVisualLandmarksWithGemini, resolveTwinSiteFacingWithGemini } from '../services/aiService';
-import { saveInventoryEdit, fetchHoardings, normalizeHoarding, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, detectStaffPhotoOrientation, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
+import { saveInventoryEdit, fetchHoardings, normalizeHoarding, compressImage, syncToGoogleSheet, exportProposalExcel, PROPOSAL_COLUMNS, getImageUrl, downloadHoardingImage, fetchStaffUploads, reviewStaffPhoto, fetchSheetGrid, saveSheetGrid, addDeletedSite, addDeletedSites, parseHistoryString, saveLocalBooking, clearLocalBooking, recordSiteBooking, removeSiteBooking, getSiteBookingKeys, getSiteBookingSlots, checkBookingConflict, calculateProRataRental, resolveSiteLiveStatus, saveSiteBookingSlots, recordSiteHistory, getLocalHistory, getDirectDriveLink, parseCellImageUrls, addDeletedHistoryUrl, isHistoryUrlDeleted, removeSiteHistory, getExpiringSites, parseBookingDate, clearAllLocalBookingsAndCaches, clearLocalBookingsForCity, clearLocalBookingsForSite, normalizeCityName, overrideSiteBookingSlot, getDisplacedBookingSlots, saveDisplacedBookingSlots, removeDisplacedSlot, updateSiteBookingSlot, shiftBookingSlotToSite, restoreOverriddenSlot, recordLocalSiteEdit } from '../services/dataService';
 import { publishRealtimeMutation } from '../services/firebaseService';
 import { generateMasterMediaPlanPptx } from '../services/presentationService';
 import ImageLightbox from '../components/ImageLightbox';
@@ -31,7 +31,8 @@ import ShiftSlotModal from '../components/ShiftSlotModal';
 import { appConfirm, appToast } from '../components/ToastContext';
 import { getAdminSession, getStaffUploadLink, logoutAdmin, postDirect } from '../services/secureApi';
 import { isInternalHeader } from '../core/hoardingSchema';
-import { blobToDataUrl, prepareImageOrientation } from '../core/imageOrientation';
+import { blobToDataUrl } from '../core/imageOrientation';
+import { useDailyPreviewCleanup, useFilePreview, useReviewPreviews } from '../components/dashboard/usePhotoPreviews';
 import { parsePptx, releasePptxPreviews, blobToBase64 } from '../core/pptxEngine';
 import { HIRA_LOGO } from '../assets/hiraLogoData';
 import { 
@@ -744,19 +745,13 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     // ⚡ Accelerate live sync when on 'daily-update' tab
     useEffect(() => {
         if (activeTab !== 'daily-update') return;
-        if (Array.isArray(hoardings) && hoardings.length > 0) {
-            hydrateDailyImagesFromHoardings(hoardings);
-        }
-        if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('hoardings:sync-requested'));
-        }
-        const interval = setInterval(() => {
-            if (typeof window !== 'undefined') {
-                window.dispatchEvent(new CustomEvent('hoardings:sync-requested'));
-            }
-        }, 10000);
+        const refresh = () => {
+            if (!document.hidden && navigator.onLine) window.dispatchEvent(new CustomEvent('hoardings:sync-requested'));
+        };
+        refresh();
+        const interval = setInterval(refresh, 10000);
         return () => clearInterval(interval);
-    }, [activeTab, hoardings, hydrateDailyImagesFromHoardings]);
+    }, [activeTab]);
 
     // ⏱️ Auto-expire Daily Updates older than 7 days in real-time
     useEffect(() => {
@@ -1295,6 +1290,8 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
         setDailyImages([]);
     };
     const [selectedAssetFile, setSelectedAssetFile] = useState(null);
+    const assetPreview = useFilePreview((isAddModalOpen || isEditModalOpen) ? selectedAssetFile : null);
+    useDailyPreviewCleanup(dailyImages);
     const [isDragging, setIsDragging] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState(null); // { site, index, name, city, locality } or string
     const [bulkDeleteTarget, setBulkDeleteTarget] = useState(null);
@@ -1336,8 +1333,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     const [isReviewBatchMatching, setIsReviewBatchMatching] = useState(false);
     const [isBatchRematchingDaily, setIsBatchRematchingDaily] = useState(false);
     const [pendingStaffReviewIds, setPendingStaffReviewIds] = useState({});
-    const [staffImagePreviews, setStaffImagePreviews] = useState({});
-    const orientationCacheRef = useRef(new Map());
+    const staffImagePreviews = useReviewPreviews(staffUploads, activeTab === 'staff-review');
     const sheetEditorRef = useRef(null);
     const lastPptDestinationRef = useRef('history');
     const [excelImportPreview, setExcelImportPreview] = useState(null);
@@ -2661,7 +2657,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
         setTimeout(() => processImagesWithAI(newImages), 30);
 
         // ⚡ Asynchronously generate persistent data URLs so refresh retains the photo
-        newImages.forEach(async (item) => {
+        const createPreview = async item => {
             try {
                 const persistentDataUrl = await compressImage(item.file, 640, 0.65);
                 setDailyImages(prev => prev.map(img => {
@@ -2677,7 +2673,11 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
             } catch (err) {
                 console.warn('Persistent preview generation warning:', err);
             }
-        });
+        };
+        // Avoid decoding a whole batch of full-resolution images at once.
+        const queue = newImages.values();
+        const consume = async () => { for (const item of queue) await createPreview(item); };
+        void Promise.all([consume(), consume()]);
     };
 
     const onDragOver = (e) => {
@@ -5572,32 +5572,6 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     }
     const recentSites = recentSitesList;
 
-    useEffect(() => {
-        let cancelled = false;
-        const updatePreviews = async () => {
-            const reviewItems = staffUploads.filter(upload => upload.Status === 'REVIEW_REQUIRED' && upload.ImageURL);
-            for (const upload of reviewItems) {
-                if (orientationCacheRef.current.has(upload.ImageURL)) continue;
-                orientationCacheRef.current.set(upload.ImageURL, { pending: true });
-                try {
-                    const initial = await prepareImageOrientation(upload.ImageURL);
-                    const aiRotation = initial.rotation ? 0 : (await detectStaffPhotoOrientation(upload.ImageURL)).rotation;
-                    const legacyRotation = !upload.OrientationNormalized && initial.height > initial.width ? 270 : 0;
-                    const selectedRotation = aiRotation || legacyRotation;
-                    const corrected = selectedRotation ? await prepareImageOrientation(upload.ImageURL, selectedRotation) : initial;
-                    orientationCacheRef.current.set(upload.ImageURL, corrected);
-                    if (!cancelled) {
-                        setStaffImagePreviews(current => ({ ...current, [upload.UploadId]: corrected }));
-                    }
-                } catch {
-                    orientationCacheRef.current.set(upload.ImageURL, { rotation: 0, previewUrl: upload.ImageURL });
-                }
-            }
-        };
-        updatePreviews();
-        return () => { cancelled = true; };
-    }, [staffUploads]);
-
     const handleStaffReview = (upload, reviewAction) => {
         const siteName = reviewSelections[upload.UploadId] || upload.SuggestedSite || '';
         const selMeta = reviewSelectionDetails[upload.UploadId] || {};
@@ -6678,7 +6652,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                             {selectedAssetFile ? (
                                                 <div className="selected-file-preview animate-in">
                                                     <div className="preview-image-wrapper">
-                                                        <img src={URL.createObjectURL(selectedAssetFile)} alt="Preview" />
+                                                        <img ref={assetPreview} alt="Preview" />
                                                         <div className="upload-badge"><UploadCloud size={14} /> NEW</div>
                                                     </div>
                                                     <div className="file-info">

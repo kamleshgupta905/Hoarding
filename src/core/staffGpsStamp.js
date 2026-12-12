@@ -129,9 +129,16 @@ export function getMapTiles(gps) {
     return tiles;
 }
 
+function makeCanvas(width, height) {
+    if (typeof document === 'undefined') return new OffscreenCanvas(width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+}
+
 async function loadMap(gps, signal) {
-    const map = document.createElement('canvas');
-    map.width = map.height = MAP_SOURCE_SIZE;
+    const map = makeCanvas(MAP_SOURCE_SIZE, MAP_SOURCE_SIZE);
     const ctx = map.getContext('2d');
     try {
         await Promise.all(getMapTiles(gps).map(async tile => {
@@ -277,7 +284,7 @@ function drawTargetBrackets(ctx, width, height, cardHeight) {
     ctx.restore();
 }
 
-export async function stampStaffGpsPhoto(blob, gps, siteInfo, site) {
+export async function stampStaffGpsPhoto(blob, gps, siteInfo, site, quality = 0.86) {
     if (!hasGpsFix(gps)) throw new Error('GPS fix nahi mila. Location on karke photo dobara lein.');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS);
@@ -296,26 +303,29 @@ export async function stampStaffGpsPhoto(blob, gps, siteInfo, site) {
     } finally {
         clearTimeout(timer);
     }
-    const photoUrl = URL.createObjectURL(blob);
+    let photo, photoUrl, canvas;
     try {
-        const photo = await new Promise((resolve, reject) => {
-            const image = new Image();
-            image.onload = () => resolve(image);
-            image.onerror = () => reject(new Error('Photo open nahi hui. Photo dobara lein.'));
-            image.src = photoUrl;
-        });
-        const canvas = document.createElement('canvas');
-        canvas.width = photo.naturalWidth;
-        canvas.height = photo.naturalHeight;
+        if (typeof document === 'undefined') {
+            photo = await createImageBitmap(blob);
+        } else {
+            photoUrl = URL.createObjectURL(blob);
+            photo = new Image();
+            photo.src = photoUrl;
+            await photo.decode();
+        }
+        canvas = makeCanvas(photo.naturalWidth || photo.width, photo.naturalHeight || photo.height);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(photo, 0, 0);
         const card = drawGpsCard(ctx, canvas.width, canvas.height, gps, siteInfo, place, map, googleMap);
-        if (googleMap) map.close();
         drawTargetBrackets(ctx, canvas.width, canvas.height, card.height);
+        if (canvas.convertToBlob) return await canvas.convertToBlob({ type: 'image/jpeg', quality });
         return await new Promise((resolve, reject) => {
-            canvas.toBlob(stamped => stamped ? resolve(stamped) : reject(new Error('GPS stamp save nahi hua. Photo dobara lein.')), 'image/jpeg', 0.86);
+            canvas.toBlob(stamped => stamped ? resolve(stamped) : reject(new Error('GPS stamp save nahi hua. Photo dobara lein.')), 'image/jpeg', quality);
         });
     } finally {
-        URL.revokeObjectURL(photoUrl);
+        map?.close?.();
+        photo?.close?.();
+        if (photoUrl) URL.revokeObjectURL(photoUrl);
+        if (canvas) canvas.width = canvas.height = 0;
     }
 }

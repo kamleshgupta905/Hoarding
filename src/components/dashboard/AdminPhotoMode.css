@@ -227,3 +227,11 @@
     .admin-photo-form-image { max-height: 190px; }
     .admin-photo-dialog footer { flex-wrap: wrap; }
 }
+
+.issue-summary { padding: 12px 14px; border: 1px solid #d8e2de; border-radius: 10px; font-size: 13px; }
+.issue-summary summary { display: flex; gap: 8px; cursor: pointer; align-items: center; font-weight: 600; }
+.issue-summary summary span { margin-left: auto; color: #11634d; }
+.issue-summary summary::after { content: '+'; }
+.issue-summary[open] summary::after { content: '−'; }
+.issue-summary p { font-size: 12px; line-height: 1.45; margin-top: 5px; color: #526273; }
+.issue-summary > div { border-top: 1px solid #e2e8f0; margin-top: 10px; padding-top: 8px; }

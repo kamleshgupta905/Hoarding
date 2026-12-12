@@ -1,4 +1,5 @@
 import React from 'react';
+import { recordIssue } from '../services/issueMonitor';
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -11,6 +12,7 @@ class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
+    recordIssue('screen');
     console.error('ErrorBoundary caught:', error, errorInfo);
     this.setState({ errorInfo });
 

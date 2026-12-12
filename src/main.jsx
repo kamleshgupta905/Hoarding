@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import ErrorBoundary from './components/ErrorBoundary'
 import { disableInspect } from './disableInspect'
 import { isStaffLaunch } from './core/staffLaunch'
+import { installIssueMonitor } from './services/issueMonitor'
 
 // Auto-reload on Vite chunk preload errors when a new deployment invalidates chunk hashes
 window.addEventListener('vite:preloadError', (event) => {
@@ -29,6 +30,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator && !window.ele
 
 // Keep the desktop inventory, router and realtime listeners out of the camera entry.
 const staff = isStaffLaunch(window);
+installIssueMonitor(staff);
 if (staff) {
   document.title = 'Heera Staff Camera';
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#101112');

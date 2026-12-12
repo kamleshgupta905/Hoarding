@@ -56,6 +56,7 @@ var ADMIN_ACTIONS = {
  * they authenticate by other means (password / staff token).
  */
 var POST_ADMIN_ACTIONS = {
+  appIssueSummary: true,
   pureUpload: true,
   batchUpdateSheet: true,
   changeAdminPassword: true,
@@ -134,6 +135,8 @@ function doPost(e) {
     if (p.action === 'batchUpdateSheet') return batchUpdateSheet_(p);
 
     if (p.action === 'login') return requestAdminLogin_(p);
+    if (p.action === 'appIssueSummary') return res({ success: true, issues: recentAppIssues_() });
+    if (p.action === 'reportAppIssues') return reportAppIssues_(p);
     if (p.action === 'refreshSession') return refreshAdminSession_(p);
     if (p.action === 'logoutSession') return logoutAdminSession_(p);
     if (p.action === 'changeAdminPassword') return changeAdminPassword_(p);
@@ -209,6 +212,45 @@ function doPost(e) {
   } catch (err) {
     return res({ success: false, error: err.toString() });
   }
+}
+
+// Bounded to one entry per platform and issue. Never persist the request body.
+function recentAppIssues_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('ADH_ISSUES_V1');
+  var cutoff = Date.now() - 7 * 86400000;
+  return JSON.parse(raw || '[]').filter(function(row) { return row.last > cutoff; });
+}
+
+function reportAppIssues_(data) {
+  var source = data.source;
+  var authorized = source === 'staff' ? isValidStaffToken_(data.staffToken)
+    : (source === 'desktop' || source === 'web') && isValidAdminSession_(data.sessionToken);
+  if (!authorized) return res({ success: false, error: 'Authentication required.' });
+  var allowed = ['runtime', 'promise', 'screen', 'module', 'camera', 'gps', 'save', 'worker', 'sync', 'sites', 'image', 'settings', 'match'];
+  if (!Array.isArray(data.codes) || !data.codes.length || data.codes.length > allowed.length ||
+      data.codes.some(function(code) { return allowed.indexOf(code) < 0; })) {
+    return res({ success: false, error: 'Invalid issue code.' });
+  }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(200)) return res({ success: false, error: 'Busy' });
+  try {
+    var rows = recentAppIssues_();
+    var now = Date.now();
+    var changed = false;
+    data.codes.forEach(function(code) {
+      var row = rows.find(function(item) { return item.source === source && item.code === code; });
+      if (row && now - row.last < 60000) return;
+      if (!row) {
+        row = { source: source, code: code, count: 0 };
+        rows.push(row);
+      }
+      row.last = now;
+      row.count++;
+      changed = true;
+    });
+    if (changed) PropertiesService.getScriptProperties().setProperty('ADH_ISSUES_V1', JSON.stringify(rows));
+    return res({ success: true });
+  } finally { lock.releaseLock(); }
 }
 
 function staffCaptureLocation_(params) {

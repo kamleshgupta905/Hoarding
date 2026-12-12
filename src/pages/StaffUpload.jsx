@@ -3,7 +3,8 @@ import { Camera, CameraOff, CloudCheck, CloudOff, LocateFixed, RefreshCw, Rotate
 import { cachedStaffSites, fetchStaffSites, uploadStaffPhoto } from '../services/staffInventory';
 import { ensureUprightBlob } from '../core/imageOrientation';
 import { createOperationId } from '../core/hoardingSchema';
-import { stampStaffGpsPhoto } from '../core/staffGpsStamp';
+import { photoQuality, prepareStaffPhoto } from '../core/staffPhoto';
+import { recordIssue } from '../services/issueMonitor';
 import { isRecentStaffFix, requestStaffFix, STAFF_GPS_WATCH_OPTIONS, staffLocationIssue, staffPositionFix } from '../core/staffLocation';
 import { getStaffLocationProvider } from '../core/staffLocationProvider';
 import { getCachedStaffCameraSettings, getStaffCameraSettings, STAFF_CAMERA_REFRESH_MS, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
@@ -93,9 +94,10 @@ async function matchDailyCapture(image, sites, item) {
         return await Promise.race([
             import('../services/dailyFacingVerification').then(({ matchStaffDailyPhoto }) =>
                 matchStaffDailyPhoto(image, sites, item, STAFF_CAPTURE_RADIUS_METERS)),
-            new Promise(resolve => { timeout = setTimeout(() => resolve(null), 30000); }),
+            new Promise(resolve => { timeout = setTimeout(() => { recordIssue('match'); resolve(null); }, 30000); }),
         ]);
     } catch {
+        recordIssue('match');
         return null;
     } finally {
         clearTimeout(timeout);
@@ -120,7 +122,8 @@ function useStaffSync(settings, online, sites) {
         try {
             do {
                 requested.current = false;
-                const batch = await getPendingStaffPhotos(2, item => !attempted.has(item.id)
+                const quality = photoQuality();
+                const batch = await getPendingStaffPhotos(quality < 0.86 ? 1 : 2, item => !attempted.has(item.id)
                     && (item.captureMode !== 'photo' || settings.current.photoMode));
                 if (!batch.length) {
                     if (!requested.current) break;
@@ -133,7 +136,7 @@ function useStaffSync(settings, online, sites) {
                     const { blob: rawBlob, ...details } = saved;
                     let blob = rawBlob;
                     if (stamp) {
-                        blob = await stampStaffGpsPhoto(blob, item, stamp.siteInfo, stamp.site);
+                        blob = await prepareStaffPhoto(item, quality);
                         await enqueueStaffPhoto({ ...item, blob, stamp: undefined });
                     }
                     const fileData = await blobToDataUrl(blob);
@@ -160,6 +163,7 @@ function useStaffSync(settings, online, sites) {
             running.current = false;
             setSyncing(false);
             setFailed(hasFailure);
+            if (hasFailure && navigator.onLine) recordIssue('sync');
         }
     }, [settings, sites]);
 
@@ -169,7 +173,7 @@ function useStaffSync(settings, online, sites) {
             if (!mounted) return;
             setPending(count);
             if (count > 0 && online) sync();
-        }).catch(() => setFailed(true));
+        }).catch(() => { setFailed(true); recordIssue('save'); });
         return () => { mounted = false; };
     }, [online, sync]);
 
@@ -228,6 +232,7 @@ export default function StaffUpload() {
             if (loading || document.hidden || Date.now() - lastRefresh < 30000) return;
             loading = true;
             const next = await fetchStaffSites(controller.signal);
+            if (!next && !controller.signal.aborted && navigator.onLine) recordIssue('sites');
             if (next && !controller.signal.aborted) {
                 sites.current = next;
                 lastRefresh = Date.now();
@@ -263,7 +268,7 @@ export default function StaffUpload() {
                         && previous.limitEnabled === latest.limitEnabled
                         && previous.photoMode === latest.photoMode ? previous : latest);
                 }
-            } catch { /* Keep the last setting. The server also checks each upload. */ }
+            } catch { if (navigator.onLine) recordIssue('settings'); }
             finally {
                 if (mounted) setSettingsReady(true);
                 refreshing = false;
@@ -405,6 +410,7 @@ export default function StaffUpload() {
             stream.current = next;
             next.getVideoTracks()[0]?.addEventListener('ended', () => {
                 if (stream.current === next) {
+                    recordIssue('camera');
                     setLive(false);
                     setCameraError(true);
                 }
@@ -413,6 +419,7 @@ export default function StaffUpload() {
             await video.current.play();
         } catch {
             if (opening.current === request) {
+                recordIssue('camera');
                 stream.current?.getTracks().forEach(track => track.stop());
                 stream.current = null;
                 setCameraError(true);
@@ -473,6 +480,7 @@ export default function StaffUpload() {
                 isRecentStaffFix(gpsRef.current) ? gpsRef.current : requestGps(),
             ]);
             if (!isRecentStaffFix(fix)) {
+                recordIssue('gps');
                 showNotice(GPS_MESSAGES[gpsIssueRef.current] || GPS_MESSAGES.unavailable);
                 return;
             }
@@ -507,6 +515,7 @@ export default function StaffUpload() {
             setPreview(URL.createObjectURL(blob));
             setFlash(value => value + 1);
         } catch (error) {
+            if (error.message !== ROTATE_MESSAGE) recordIssue('save');
             showNotice(error.message || 'Photo save nahi hui. Dobara try karein.');
         } finally {
             captureLock.current = false;

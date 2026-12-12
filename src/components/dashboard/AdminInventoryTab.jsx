@@ -747,6 +747,7 @@ const AdminInventoryTab = ({
                             ) : (
                                 visibleInventory.map((h, i) => {
                                     const sKey = getProposalKey(h) || i;
+                                    const imageUrl = getImageUrl(h);
                                     return (
                                         <tr key={sKey}>
                                             <td className="select-col">
@@ -777,9 +778,10 @@ const AdminInventoryTab = ({
                                             </td>
                                             <td className="image-col">
                                                 <DriveImage
-                                                    key={getImageUrl(h)}
+                                                    previewWidth={160}
+                                                    key={imageUrl}
                                                     className="inventory-thumbnail"
-                                                    src={getImageUrl(h)}
+                                                    src={imageUrl}
                                                     alt={h["Location "]}
                                                     decoding="async"
                                                     onClick={() => setPreviewHoarding(h)}

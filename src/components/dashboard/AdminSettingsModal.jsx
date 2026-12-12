@@ -7,6 +7,7 @@ import {
 import { APP_VERSION, APP_BUILD_DATE } from '../../version';
 import { getStaffCameraSettings, saveStaffCameraSetting, STAFF_CAMERA_REFRESH_MS } from '../../services/staffCameraSettings';
 import './AdminPhotoMode.css';
+import IssueSummary from './IssueSummary';
 
 const cameraControls = [
     ['active', 'Staff App Active', 'Turn the staff camera and uploads on or off.'],
@@ -117,6 +118,7 @@ const AdminSettingsModal = ({
                 </div>
                 <div className="modal-body" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '72vh', overflowY: 'auto' }}>
                     <StaffCameraSettings />
+                    <IssueSummary />
                     {/* Version Info Box */}
                     <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '14px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div>
