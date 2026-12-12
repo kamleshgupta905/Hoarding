@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
-import { getAdminSession, postStaffPhoto, submitAdminOperation } from './secureApi';
+import { getAdminSession, submitAdminOperation } from './secureApi';
+import { SHEET_ID, SHEET_NAME, GOOGLE_SHEET_URL } from './inventorySource';
 import { ensureUprightDataUrl, stampRedBracketsOnCanvas } from '../core/imageOrientation';
 import {
   publishRealtimeMutation,
@@ -36,9 +37,6 @@ const requestJson = async (url, options = {}, timeoutMs) => {
 };
 
 // 📡 LIVE GOOGLE SHEET CONFIGURATION
-const SHEET_ID = '1DBGLmkjT_7v-xqdomp8x9SogVFEa5iHhrx5Qrhl-ih0';
-const SHEET_NAME = 'Hoardings_Master';
-const GOOGLE_SHEET_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${SHEET_NAME}`;
 export const STAFF_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwmtW7Y71md_XoIk8A0JWrsWKSN-YuFgCcdahe5R56mADlGtH-t9Pj98YhPt3-Z1DoI5g/exec';
 
 /**
@@ -2628,13 +2626,7 @@ export const fetchStaffUploads = async () => {
   }
 };
 
-export const uploadStaffPhoto = async (payload) => {
-  const result = await postStaffPhoto(payload);
-  if (!result?.success) {
-    throw Object.assign(new Error(result?.error || 'Photo upload was not confirmed.'), { retryable: result?.retryable !== false });
-  }
-  return result;
-};
+export { uploadStaffPhoto } from './staffInventory';
 
 export const reviewStaffPhoto = async (uploadId, reviewAction, siteName = '', replacementImage = {}) => {
   if (reviewAction === 'reject') {

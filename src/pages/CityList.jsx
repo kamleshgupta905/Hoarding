@@ -3,6 +3,7 @@ import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { Filter, ListFilter, Map as MapIcon, Grid, Radio } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { Helmet } from 'react-helmet-async';
 import HoardingCard from '../components/HoardingCard';
 import DriveImage from '../components/DriveImage';

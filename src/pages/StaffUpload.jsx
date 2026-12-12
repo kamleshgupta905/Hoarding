@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Check, MapPin, RotateCw, Smartphone } from 'lucide-react';
-import { fetchHoardings, uploadStaffPhoto } from '../services/dataService';
+import { Camera, CameraOff, CloudCheck, CloudOff, LocateFixed, RefreshCw, RotateCw, Smartphone } from 'lucide-react';
+import { cachedStaffSites, fetchStaffSites, uploadStaffPhoto } from '../services/staffInventory';
 import { ensureUprightBlob } from '../core/imageOrientation';
 import { createOperationId } from '../core/hoardingSchema';
-import { hasGpsFix, stampStaffGpsPhoto } from '../core/staffGpsStamp';
+import { stampStaffGpsPhoto } from '../core/staffGpsStamp';
 import { isRecentStaffFix, requestStaffFix, STAFF_GPS_WATCH_OPTIONS, staffLocationIssue, staffPositionFix } from '../core/staffLocation';
 import { getStaffLocationProvider } from '../core/staffLocationProvider';
 import { getCachedStaffCameraSettings, getStaffCameraSettings, STAFF_CAMERA_REFRESH_MS, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
@@ -40,10 +40,7 @@ function nearestSite(gps, sites) {
     const rad = Math.PI / 180;
     let nearest = null;
     for (const site of sites) {
-        const [lat, lng] = String(site['Lat-Long'] || '').split(',');
-        const latitude = parseFloat(site.Latitude || site.Lat || site['Lat.'] || lat);
-        const longitude = parseFloat(site.Longitude || site.Long || site['Long.'] || lng);
-        if (!hasGpsFix({ latitude, longitude })) continue;
+        const { Latitude: latitude, Longitude: longitude } = site;
         const a = Math.sin((latitude - gps.latitude) * rad / 2) ** 2
             + Math.cos(gps.latitude * rad) * Math.cos(latitude * rad) * Math.sin((longitude - gps.longitude) * rad / 2) ** 2;
         const distance = 12742000 * Math.asin(Math.min(1, Math.sqrt(a)));
@@ -111,7 +108,6 @@ function useStaffSync(settings, online, sites) {
     const [failed, setFailed] = useState(false);
     const running = useRef(false);
     const requested = useRef(false);
-    const onlineRef = useRef(online);
 
     const sync = useCallback(async () => {
         requested.current = true;
@@ -168,20 +164,18 @@ function useStaffSync(settings, online, sites) {
     }, [settings, sites]);
 
     useEffect(() => {
+        let mounted = true;
         migrateLegacyStaffQueue().then(countPendingStaffPhotos).then(count => {
+            if (!mounted) return;
             setPending(count);
-            if (count > 0 && onlineRef.current) sync();
+            if (count > 0 && online) sync();
         }).catch(() => setFailed(true));
-    }, [sync]);
-
-    useEffect(() => {
-        onlineRef.current = online;
-        if (online) sync();
+        return () => { mounted = false; };
     }, [online, sync]);
 
     const save = async item => {
         await enqueueStaffPhoto(item);
-        countPendingStaffPhotos().then(setPending).catch(() => setFailed(true));
+        setPending(await countPendingStaffPhotos().catch(() => 1));
         sync();
     };
     return { pending, syncing, failed, save, sync };
@@ -192,10 +186,11 @@ export default function StaffUpload() {
     const [online, setOnline] = useState(() => navigator.onLine);
     const [settings, setSettings] = useState(getCachedStaffCameraSettings);
     const [settingsReady, setSettingsReady] = useState(() => !navigator.onLine);
-    const [gps, setGps] = useState(null);
+    const [gpsAccuracy, setGpsAccuracy] = useState(null);
     const [gpsIssue, setGpsIssue] = useState(null);
     const [portraitFrame, setPortraitFrame] = useState(false);
     const [cameraError, setCameraError] = useState(false);
+    const [live, setLive] = useState(false);
     const [notice, setNotice] = useState('');
     const [preview, setPreview] = useState(null);
     const [taking, setTaking] = useState(false);
@@ -212,8 +207,8 @@ export default function StaffUpload() {
     const captureLock = useRef(false);
     const noticeTimer = useRef(null);
     const desktop = isDesktop();
-    const { pending, syncing, failed, save, sync } = useStaffSync(settingsRef, online && settingsReady && !desktop, sites);
     const cameraEnabled = settingsReady && settings.active && !desktop;
+    const { pending, syncing, failed, save, sync } = useStaffSync(settingsRef, online && cameraEnabled, sites);
 
     useEffect(() => {
         const media = window.matchMedia(LANDSCAPE);
@@ -223,16 +218,31 @@ export default function StaffUpload() {
     }, []);
 
     useEffect(() => {
-        try {
-            const cached = JSON.parse(localStorage.getItem('hoardings_cache') || 'null');
-            if (Array.isArray(cached) && cached.length) sites.current = cached;
-        } catch { /* Reload the inventory below. */ }
-        let mounted = true;
-        fetchHoardings().then(result => {
-            if (mounted && Array.isArray(result)) sites.current = result.length ? result : sites.current;
-        }).catch(() => {});
-        return () => { mounted = false; };
-    }, []);
+        if (desktop) return;
+        sites.current ??= cachedStaffSites();
+        if (!online || !settings.active) return;
+        const controller = new AbortController();
+        let loading = false;
+        let lastRefresh = 0;
+        const refresh = async () => {
+            if (loading || document.hidden || Date.now() - lastRefresh < 30000) return;
+            loading = true;
+            const next = await fetchStaffSites(controller.signal);
+            if (next && !controller.signal.aborted) {
+                sites.current = next;
+                lastRefresh = Date.now();
+            }
+            loading = false;
+        };
+        refresh();
+        const timer = window.setInterval(refresh, 60000);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            controller.abort();
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [desktop, online, settings.active]);
 
     useEffect(() => {
         let mounted = true;
@@ -249,7 +259,9 @@ export default function StaffUpload() {
                 const latest = await getStaffCameraSettings();
                 if (mounted) {
                     settingsRef.current = latest;
-                    setSettings(latest);
+                    setSettings(previous => previous.active === latest.active
+                        && previous.limitEnabled === latest.limitEnabled
+                        && previous.photoMode === latest.photoMode ? previous : latest);
                 }
             } catch { /* Keep the last setting. The server also checks each upload. */ }
             finally {
@@ -274,8 +286,8 @@ export default function StaffUpload() {
     }, []);
 
     useEffect(() => {
-        if (settingsReady && settings.active && !desktop) sync();
-    }, [desktop, settingsReady, settings.active, settings.photoMode, sync]);
+        if (cameraEnabled && settings.photoMode && online) sync();
+    }, [cameraEnabled, online, settings.photoMode, sync]);
 
     const reportGpsIssue = useCallback(issue => {
         gpsIssueRef.current = issue;
@@ -286,7 +298,7 @@ export default function StaffUpload() {
         if (!isRecentStaffFix(fix)) return false;
         if (!gpsRef.current || fix.fixedAt > gpsRef.current.fixedAt) {
             gpsRef.current = fix;
-            setGps(fix);
+            setGpsAccuracy(Number.isFinite(fix.accuracy) ? Math.ceil(fix.accuracy) : 0);
         }
         reportGpsIssue(null);
         return true;
@@ -311,7 +323,10 @@ export default function StaffUpload() {
         const refresh = () => { if (!document.hidden) requestGps(); };
         refresh();
         const timer = window.setInterval(() => {
-            if (gpsIssueRef.current !== 'permission' && !isRecentStaffFix(gpsRef.current)) refresh();
+            if (!isRecentStaffFix(gpsRef.current)) {
+                setGpsAccuracy(null);
+                if (gpsIssueRef.current !== 'permission') refresh();
+            }
         }, 10000);
         window.addEventListener('focus', refresh);
         document.addEventListener('visibilitychange', refresh);
@@ -343,7 +358,7 @@ export default function StaffUpload() {
                             if (issue === 'permission') {
                                 clearWatch();
                                 gpsRef.current = null;
-                                setGps(null);
+                                setGpsAccuracy(null);
                             }
                             if (!isRecentStaffFix(gpsRef.current)) reportGpsIssue(issue);
                         },
@@ -363,8 +378,9 @@ export default function StaffUpload() {
     }, [cameraEnabled, rememberPosition, reportGpsIssue]);
 
     const openCamera = useCallback(async () => {
-        if (opening.current || !video.current || !settingsRef.current.active) return;
+        if (opening.current || !video.current || !settingsRef.current.active || document.hidden) return;
         setCameraError(false);
+        setLive(false);
         const request = {};
         opening.current = request;
         try {
@@ -373,12 +389,13 @@ export default function StaffUpload() {
             let next;
             try {
                 next = await media.getUserMedia({
-                    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+                    video: { facingMode: { ideal: 'environment' }, width: { ideal: MAX_IMAGE_WIDTH },
+                        height: { ideal: 810 }, frameRate: { ideal: 30 } },
                     audio: false,
                 });
             } catch (error) {
                 if (!['OverconstrainedError', 'NotReadableError', 'NotFoundError'].includes(error.name)) throw error;
-                next = await media.getUserMedia({ video: true, audio: false });
+                next = await media.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
             }
             if (opening.current !== request || !video.current || !settingsRef.current.active) {
                 next.getTracks().forEach(track => track.stop());
@@ -386,10 +403,20 @@ export default function StaffUpload() {
             }
             stream.current?.getTracks().forEach(track => track.stop());
             stream.current = next;
+            next.getVideoTracks()[0]?.addEventListener('ended', () => {
+                if (stream.current === next) {
+                    setLive(false);
+                    setCameraError(true);
+                }
+            }, { once: true });
             video.current.srcObject = next;
             await video.current.play();
         } catch {
-            if (opening.current === request) setCameraError(true);
+            if (opening.current === request) {
+                stream.current?.getTracks().forEach(track => track.stop());
+                stream.current = null;
+                setCameraError(true);
+            }
         } finally {
             if (opening.current === request) opening.current = null;
         }
@@ -397,12 +424,19 @@ export default function StaffUpload() {
 
     useEffect(() => {
         if (!cameraEnabled) return;
-        openCamera();
-        return () => {
+        const stop = () => {
             opening.current = null;
             stream.current?.getTracks().forEach(track => track.stop());
             stream.current = null;
+            setLive(false);
             setPortraitFrame(false);
+        };
+        const onVisibility = () => document.hidden ? stop() : openCamera();
+        openCamera();
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibility);
+            stop();
         };
     }, [cameraEnabled, openCamera]);
 
@@ -424,12 +458,13 @@ export default function StaffUpload() {
             showNotice(ROTATE_MESSAGE);
             return;
         }
-        if (!file && !hasVideoFrame(video.current)) {
-            nativeCamera.current?.click();
+        if (!file && (cameraError || !hasVideoFrame(video.current))) {
+            if (cameraError) nativeCamera.current?.click();
             return;
         }
         captureLock.current = true;
         setTaking(true);
+        setNotice('');
         const capturedAt = new Date(file?.lastModified || Date.now()).toISOString();
         try {
             // Save the frame from this tap while GPS obtains a fix in parallel.
@@ -482,14 +517,14 @@ export default function StaffUpload() {
     if (desktop || !settingsReady || !settings.active) {
         return (
             <main className="staff-camera-shell camera-unavailable">
-                <Camera size={34} />
+                {settingsReady && !desktop ? <CameraOff size={34} /> : <Camera size={34} />}
                 <h1>{desktop ? 'Staff Camera phone par kholein' : settingsReady ? 'Staff Camera band hai' : 'Camera khul raha hai…'}</h1>
                 {!desktop && settingsReady && <p>Admin camera chalu karenge to yahan apne aap khul jayega.</p>}
             </main>
         );
     }
 
-    const gpsReady = isRecentStaffFix(gps);
+    const gpsReady = gpsAccuracy !== null;
     const checkLocation = () => {
         requestGps().then(fix => {
             if (!fix) showNotice(GPS_MESSAGES[gpsIssueRef.current] || GPS_MESSAGES.unavailable);
@@ -498,6 +533,7 @@ export default function StaffUpload() {
     return (
         <main className="staff-camera-shell" aria-label="Staff Camera">
             <video ref={video} className={'camera-viewfinder' + (portraitFrame ? ' camera-viewfinder-crop' : '')}
+                onPlaying={() => setLive(true)}
                 playsInline muted autoPlay onResize={({ currentTarget }) => {
                     setPortraitFrame(currentTarget.videoWidth <= currentTarget.videoHeight);
                 }} />
@@ -509,36 +545,40 @@ export default function StaffUpload() {
             {flash > 0 && <div aria-hidden="true" className="camera-flash" key={flash} />}
             {!landscape ? (
                 <div className="camera-rotate" role="status">
-                    <div className="camera-rotate-icon" aria-hidden="true"><Smartphone size={52} /><RotateCw size={28} /></div>
-                    <h1>Photo lene ke liye phone aada karein</h1>
-                    <p className="camera-rotation-hint">Screen na ghoome to phone ka Auto-rotate on karein.</p>
+                    <div className="camera-rotate-icon" aria-hidden="true"><Smartphone size={64} /><RotateCw size={25} /></div>
+                    <h1>Phone ko ghumayein</h1>
+                    <p>Photo ke liye phone horizontal rakhein. Screen na ghoome to Auto-rotate on karein.</p>
                 </div>
             ) : (
                 <>
                     <div className="camera-status">
-                        <button type="button" className="camera-pill" onClick={checkLocation} aria-label={gpsReady ? 'Refresh GPS' : 'Check GPS'}>
-                            <MapPin size={15} /> {gpsReady ? 'GPS ready' : (GPS_LABELS[gpsIssue] || 'GPS dhoondh raha hai')}
+                        <button type="button" className="camera-gps" onClick={checkLocation} aria-label={gpsReady ? 'Refresh GPS' : 'Check GPS'}>
+                            <LocateFixed size={18} className={gpsReady ? 'gps-ready' : ''} />
+                            {gpsReady ? (gpsAccuracy ? 'GPS ±' + gpsAccuracy + ' m' : 'GPS ready') : (GPS_LABELS[gpsIssue] || 'GPS dhoondh rahe hain…')}
                         </button>
-                        {settings.photoMode && <span className="camera-pill">Photo Mode</span>}
-                        {!online && pending === 0 && <span className="camera-pill">Offline</span>}
-                        {pending > 0 && (
-                            <button type="button" className="camera-pill" onClick={sync} disabled={!online || syncing}>
-                                {!online ? pending + ' saved offline' : syncing ? pending + ' syncing' : failed ? 'Retry sync (' + pending + ')' : pending + ' saved'}
-                            </button>
-                        )}
+                        {settings.photoMode && <span>Photo Mode</span>}
                     </div>
+                    {!live && !cameraError && <div className="camera-warming" role="status">Camera khul raha hai…</div>}
                     {cameraError && <div className="camera-access">
                         <p>Live camera kholne ke liye camera permission allow karein. Shutter se phone camera bhi khol sakte hain.</p>
                         <button type="button" onClick={openCamera}>Retry live camera</button>
                     </div>}
                     <div className="camera-controls">
-                        {preview ? <img src={preview} alt="Latest capture" /> : <span className="camera-thumb-empty" />}
+                        <div className="camera-sync" role="status">
+                            {pending > 0 ? (
+                                <button type="button" onClick={sync} disabled={!online || syncing}>
+                                    {!online ? <CloudOff /> : <RefreshCw className={syncing ? 'is-syncing' : ''} />}
+                                    {!online ? pending + ' offline' : syncing ? pending + ' syncing' : failed ? 'Retry (' + pending + ')' : pending + ' saved'}
+                                </button>
+                            ) : !online ? <><CloudOff />Offline</> : preview ? <><CloudCheck aria-label="Photos synced" />Synced</> : null}
+                        </div>
                         <button type="button" className="staff-shutter" aria-label="Capture site photo"
-                            onClick={() => capture()} disabled={taking}>
+                            aria-busy={taking} onClick={() => capture()} disabled={taking || (!live && !cameraError)}>
                             <span />
                         </button>
-                        {preview && !pending ? <Check className="camera-synced" aria-label="Photos synced" size={22} /> : <span />}
+                        {preview && <img key={preview} src={preview} decoding="async" alt="Latest capture" />}
                     </div>
+                    {taking && !gpsReady && <p className="camera-notice" role="status">GPS ka intezaar hai…</p>}
                     {notice && <p className="camera-notice" role="alert">{notice}</p>}
                 </>
             )}

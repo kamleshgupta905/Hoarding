@@ -168,7 +168,7 @@
 .filter-group select:focus {
     background: white;
     border-color: var(--border-focus);
-    box-shadow: 0 0 0 4px rgba(234, 76, 137, 0.1);
+    box-shadow: 0 0 0 4px rgba(17, 99, 77, 0.1);
 }
 
 .filter-group .date-input {
@@ -189,7 +189,7 @@
 .filter-group .date-input:focus {
     background: white;
     border-color: var(--border-focus);
-    box-shadow: 0 0 0 4px rgba(234, 76, 137, 0.1);
+    box-shadow: 0 0 0 4px rgba(17, 99, 77, 0.1);
 }
 
 .reset-btn {

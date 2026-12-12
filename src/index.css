@@ -1,10 +1,7 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Mona+Sans:ital,wght@0,400;0,600;0,700;0,800;1,400&display=swap');
 
 :root {
-    /* Dribbble Inspired Palette */
-    --primary: #ea4c89;
-    /* Dribbble Pink */
-    --primary-hover: #f082ac;
+    --primary: #11634d;
+    --primary-hover: #0a4a39;
     --secondary: #0d0c22;
     /* Dark Text/Background */
     --accent: #6e6d7a;
@@ -19,7 +16,7 @@
     --text-light: #64748b;
 
     --border-light: #e2e8f0;
-    --border-focus: rgba(234, 76, 137, 0.4);
+    --border-focus: #28775f;
 
     /* High-end Shadows */
     --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -36,7 +33,7 @@
     --font-main: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
     --font-heading: 'Mona Sans', var(--font-main);
 
-    --transition: all 0.3s cubic-bezier(0.165, 0.84, 0.44, 1);
+    --transition: color 140ms, background-color 140ms, border-color 140ms, box-shadow 140ms, transform 160ms ease-out;
 }
 
 * {
@@ -164,7 +161,7 @@ ul {
 @keyframes dribbbleFadeIn {
     from {
         opacity: 0;
-        transform: translateY(15px);
+        transform: translateY(6px);
     }
 
     to {
@@ -174,7 +171,7 @@ ul {
 }
 
 .animate-in {
-    animation: dribbbleFadeIn 0.8s cubic-bezier(0.23, 1, 0.32, 1) forwards;
+    animation: dribbbleFadeIn 220ms ease-out backwards;
 }
 
 /* Common UI Elements */
@@ -335,74 +332,13 @@ button,
 input,
 select,
 textarea {
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: var(--transition);
 }
 
 /* Image smooth loading */
 img {
     transition: opacity 0.3s ease, transform 0.4s ease;
 }
-
-img:hover {
-    transform: scale(1.02);
-}
-
-/* Smooth page transitions */
-main {
-    animation: fadeIn 0.4s ease-out;
-}
-
-/* 🚀 Executive Dashboard Premium Animations */
-@keyframes dashboardCardIn {
-    0% {
-        opacity: 0;
-        transform: translateY(20px) scale(0.98);
-    }
-    100% {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-
-@keyframes glowPulse {
-    0%, 100% {
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
-    }
-    50% {
-        box-shadow: 0 8px 30px rgba(59, 130, 246, 0.12);
-    }
-}
-
-.qm-dashboard-view {
-    animation: fadeIn 0.5s ease-out;
-}
-
-.qm-kpi-card {
-    animation: dashboardCardIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) backwards;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
-}
-
-.qm-kpi-card:hover {
-    transform: translateY(-4px) scale(1.01);
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08) !important;
-}
-
-.qm-kpi-card:nth-child(1) { animation-delay: 0.05s; }
-.qm-kpi-card:nth-child(2) { animation-delay: 0.12s; }
-.qm-kpi-card:nth-child(3) { animation-delay: 0.19s; }
-.qm-kpi-card:nth-child(4) { animation-delay: 0.26s; }
-
-.qm-card {
-    animation: dashboardCardIn 0.7s cubic-bezier(0.16, 1, 0.3, 1) backwards;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.qm-card:hover {
-    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.07);
-}
-
-.qm-bento-grid > .qm-card:nth-child(1) { animation-delay: 0.3s; }
-.qm-bento-grid > .qm-card:nth-child(2) { animation-delay: 0.4s; }
 
 .qm-kpi-progress-fill {
     transition: width 1.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
@@ -513,3 +449,12 @@ input, select, textarea, button {
 }
 
 /* End of Styles */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 1ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0s !important;
+        scroll-behavior: auto !important;
+    }
+}

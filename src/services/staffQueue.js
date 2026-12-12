@@ -5,13 +5,22 @@ const DB_VERSION = 1;
 const STORE_NAME = 'pending-photos';
 const LEGACY_KEY = 'staff_photo_upload_queue';
 
-const getDb = () => openDB(DB_NAME, DB_VERSION, {
+let connection;
+const getDb = () => connection ??= openDB(DB_NAME, DB_VERSION, {
+  blocking() {
+    connection?.then(db => db.close());
+    connection = undefined;
+  },
+  terminated() { connection = undefined; },
   upgrade(database) {
     if (!database.objectStoreNames.contains(STORE_NAME)) {
       const store = database.createObjectStore(STORE_NAME, { keyPath: 'id' });
       store.createIndex('capturedAt', 'capturedAt');
     }
   }
+}).catch(error => {
+  connection = undefined;
+  throw error;
 });
 
 export const dataUrlToBlob = (dataUrl) => {

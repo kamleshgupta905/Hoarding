@@ -49,11 +49,29 @@ self.addEventListener('fetch', (event) => {
   // Always bypass cache for non-GET, API calls, and version check
   if (
     request.method !== 'GET' ||
+    url.pathname.startsWith('/api/') ||
+    url.hostname === 'docs.google.com' ||
     url.pathname.includes('version.json') ||
     url.hostname.includes('script.google.com') ||
     url.hostname.includes('googleapis.com') ||
     url.hostname.includes('googleusercontent.com')
   ) {
+    return;
+  }
+
+  // Vite changes the filename when JS or CSS changes. Keep navigations and
+  // version checks fresh, but do not re-download identical code on each open.
+  if (url.origin === self.location.origin && /^\/assets\/[^/]+-[\w-]{8}\.(js|css)$/.test(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME).catch(() => null);
+      const hit = await cache?.match(request).catch(() => null);
+      if (hit) return hit;
+      const response = await fetch(request);
+      if (cache && response.status === 200 && !response.headers.get('content-type')?.includes('text/html')) {
+        event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+      }
+      return response;
+    })());
     return;
   }
 

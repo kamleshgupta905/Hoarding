@@ -59,7 +59,7 @@
     gap: 8px;
     background: #f3f3f4;
     padding: 8px 14px;
-    border-radius: var(--radius-full);
+    border-radius: 10px;
     border: 1px solid transparent;
     transition: var(--transition);
     width: 230px;
@@ -69,7 +69,7 @@
 .nav-search:focus-within {
     background: white;
     border-color: var(--border-focus);
-    box-shadow: 0 0 0 4px rgba(234, 76, 137, 0.1);
+    box-shadow: 0 0 0 4px rgba(17, 99, 77, 0.1);
     width: 270px;
 }
 

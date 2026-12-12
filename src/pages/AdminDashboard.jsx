@@ -7173,19 +7173,19 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                 {activeTab === 'dashboard' && (
                     <motion.div 
-                        initial={{ opacity: 0, y: 12 }}
+                        initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -8 }}
-                        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                         className="dashboard-view qm-dashboard-view"
                     >
                         <div className="qm-main-container">
                             
                             {/* 🌟 Header Section */}
                             <motion.div 
-                                initial={{ opacity: 0, y: -10 }}
+                                initial={{ opacity: 0, y: 6 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                                 className="qm-header-section"
                             >
                                 <div>
@@ -7193,7 +7193,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                         Dashboard
                                     </h2>
                                     <p className="qm-page-subtitle">
-                                        Live snapshot of your Heera Advertising media network
+                                        Bookings and site availability
                                     </p>
                                 </div>
                                 <div className="qm-header-controls">
@@ -7231,10 +7231,10 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                             {/* 📈 4 KPI Stat Cards (Matching Screenshot Proportions) */}
                             <motion.div 
-                                initial={{ opacity: 0, y: 20 }}
+                                initial={{ opacity: 0, y: 6 }}
                                 whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: false, amount: 0.15 }}
-                                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                                viewport={{ once: true, amount: 0.15 }}
+                                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                                 className="qm-kpi-grid"
                             >
                                 
@@ -7257,9 +7257,9 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                     title="View active and scheduled bookings (click to open)"
                                 >
                                     <div className="qm-kpi-top">
-                                        <span className="qm-kpi-label">No. of bookings</span>
+                                        <span className="qm-kpi-label">Open bookings</span>
                                         <div className="qm-kpi-icon-box qm-green">
-                                            <Layers size={16} />
+                                            <Calendar size={18} />
                                         </div>
                                     </div>
                                     <div className="qm-kpi-value-row">
@@ -7280,9 +7280,9 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                     title="View booked sites in inventory"
                                 >
                                     <div className="qm-kpi-top">
-                                        <span className="qm-kpi-label">Total sites booking</span>
+                                        <span className="qm-kpi-label">Booked sites</span>
                                         <div className="qm-kpi-icon-box qm-blue">
-                                            <Layers size={16} />
+                                            <Layers size={18} />
                                         </div>
                                     </div>
                                     <div className="qm-kpi-value-row">
@@ -7302,9 +7302,9 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                     onKeyDown={(e) => e.key === 'Enter' && openInventory('Available')}
                                 >
                                     <div className="qm-kpi-top">
-                                        <span className="qm-kpi-label">Active sites</span>
+                                        <span className="qm-kpi-label">Available sites</span>
                                         <div className="qm-kpi-icon-box qm-orange">
-                                            <Package size={16} />
+                                            <CheckCircle size={18} />
                                         </div>
                                     </div>
                                     <div className="qm-kpi-value-row">
@@ -7327,7 +7327,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                     <div className="qm-kpi-top">
                                         <span className="qm-kpi-label">Upcoming sites</span>
                                         <div className="qm-kpi-icon-box qm-purple">
-                                            <Compass size={16} />
+                                            <Clock size={18} />
                                         </div>
                                     </div>
                                     <div className="qm-kpi-value-row">
@@ -7341,16 +7341,15 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                             {/* 📊 Middle Section: Revenue Trend Line Chart & Category Mix Donut (Screenshot 1) */}
                             <motion.div 
-                                initial={{ opacity: 0, y: 22 }}
+                                initial={{ opacity: 0, y: 6 }}
                                 whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: false, amount: 0.15 }}
-                                transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                                viewport={{ once: true, amount: 0.15 }}
+                                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                                 className="qm-bento-grid"
                             >
                                 
                                 {/* 📈 Left Card: Media Formats (Real Data) */}
                                 <motion.div 
-                                    whileHover={{ y: -2, transition: { duration: 0.18 } }}
                                     className="qm-card"
                                 >
                                     <div className="qm-card-header">
@@ -7375,7 +7374,6 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                                 {/* 🍩 Right Card: Category Mix Thick Donut Chart */}
                                 <motion.div 
-                                    whileHover={{ y: -2, transition: { duration: 0.18 } }}
                                     className="qm-card"
                                 >
                                     <div className="qm-card-header">
@@ -7401,16 +7399,15 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                             {/* 📊 Lower Section: Top Locations Bar Chart & Recent Orders Table (Screenshot 2) */}
                             <motion.div 
-                                initial={{ opacity: 0, y: 22 }}
+                                initial={{ opacity: 0, y: 6 }}
                                 whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: false, amount: 0.15 }}
-                                transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                                viewport={{ once: true, amount: 0.15 }}
+                                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                                 className="qm-bento-grid"
                             >
                                 
                                 {/* 🗺️ Left Card: Top Locations Horizontal Bars */}
                                 <motion.div 
-                                    whileHover={{ y: -2, transition: { duration: 0.18 } }}
                                     className="qm-card"
                                 >
                                     <div className="qm-card-header">
@@ -7433,7 +7430,6 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                                 {/* 📋 Right Card: Recent Bookings / Sites Activity Table */}
                                 <motion.div 
-                                    whileHover={{ y: -2, transition: { duration: 0.18 } }}
                                     className="qm-card"
                                 >
                                     <div className="qm-card-header">
@@ -7542,16 +7538,15 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                             {/* 📊 Bottom Row: Month Revenue (1st to Today) & Expected Month Revenue (Till Month End) */}
                             <motion.div 
-                                initial={{ opacity: 0, y: 22 }}
+                                initial={{ opacity: 0, y: 6 }}
                                 whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: false, amount: 0.15 }}
-                                transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+                                viewport={{ once: true, amount: 0.15 }}
+                                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                                 style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '24px' }}
                             >
                                 
                                 {/* Bottom Card 1: Revenue from 1st of month till today */}
                                 <motion.div 
-                                    whileHover={{ y: -2, transition: { duration: 0.18 } }}
                                     className="qm-card" 
                                     style={{ padding: '22px 26px' }}
                                 >
@@ -7574,7 +7569,6 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                                 {/* Bottom Card 2: Total expected revenue till last date of month */}
                                 <motion.div 
-                                    whileHover={{ y: -2, transition: { duration: 0.18 } }}
                                     className="qm-card" 
                                     style={{ padding: '22px 26px' }}
                                 >
@@ -7599,10 +7593,10 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
 
                             {/* 📷 Field Audit Feed (Matched & Unmatched Sections) */}
                             <motion.div 
-                                initial={{ opacity: 0, y: 24 }}
+                                initial={{ opacity: 0, y: 6 }}
                                 whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: false, amount: 0.12 }}
-                                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                                viewport={{ once: true, amount: 0.12 }}
+                                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                                 className="qm-card" 
                                 style={{ 
                                     padding: isFieldAuditCollapsed ? '18px 24px' : '24px 28px', 
@@ -7610,7 +7604,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                                     borderRadius: '20px', 
                                     border: '1px solid #e2e8f0', 
                                     boxShadow: '0 4px 20px -4px rgba(0, 0, 0, 0.05)',
-                                    transition: 'all 0.2s ease'
+                                    transition: 'border-color 140ms'
                                 }}
                             >
                                 

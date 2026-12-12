@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, MapPin, ArrowRight, TrendingUp, Globe, CheckCircle } from 'lucide-react';
+import { Search, MapPin, Building2, Map } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
 import './Home.css';
 
@@ -55,19 +55,19 @@ const Home = ({ hoardings }) => {
             <main role="main">
                 <section className="hero" aria-labelledby="hero-title">
                     <div className="container hero-content">
-                        <h1 id="hero-title" className="animate-in">Discover & Book Premium <br /><span>Outdoor Hoardings</span></h1>
-                        <p className="animate-in" style={{ animationDelay: '0.1s' }}>
-                            The most comprehensive platform for outdoor advertising site discovery, visual proof, and booking.
+                        <h1 id="hero-title" className="animate-in">Find <span>outdoor hoardings</span></h1>
+                        <p className="animate-in" style={{ animationDelay: '40ms' }}>
+                            Search by city or locality to see site photos, dimensions and availability.
                         </p>
 
-                        <div className="search-container animate-in" style={{ animationDelay: '0.2s' }}>
+                        <div className="search-container animate-in" style={{ animationDelay: '70ms' }}>
                             <form className="search-box" onSubmit={handleSearch} role="search">
                                 <div className="input-group">
                                     <MapPin className="icon" size={20} aria-hidden="true" />
                                     <select
                                         value={selectedCity}
                                         onChange={(e) => setSelectedCity(e.target.value)}
-                                        aria-label="Select Target City"
+                                        aria-label="Select city"
                                     >
                                         <option value="">All Cities</option>
                                         {allCities.map(city => (
@@ -86,22 +86,18 @@ const Home = ({ hoardings }) => {
                                         aria-label="Search Locality"
                                     />
                                 </div>
-                                <button type="submit" className="search-btn">Search Assets</button>
+                                <button type="submit" className="search-btn">Search sites</button>
                             </form>
                         </div>
 
-                        <div className="hero-metrics animate-in" style={{ animationDelay: '0.3s' }}>
+                        <div className="hero-metrics animate-in" style={{ animationDelay: '100ms' }}>
                             <div className="metric">
-                                <CheckCircle size={18} aria-hidden="true" />
-                                <span><strong>{totalSites}+</strong> Premium Sites</span>
+                                <Building2 size={18} aria-hidden="true" />
+                                <span><strong>{totalSites}</strong> {totalSites === 1 ? 'site' : 'sites'}</span>
                             </div>
                             <div className="metric">
-                                <Globe size={18} aria-hidden="true" />
-                                <span><strong>{allCities.length}+</strong> Cities</span>
-                            </div>
-                            <div className="metric">
-                                <TrendingUp size={18} aria-hidden="true" />
-                                <span><strong>5M+</strong> Impressions</span>
+                                <Map size={18} aria-hidden="true" />
+                                <span><strong>{allCities.length}</strong> {allCities.length === 1 ? 'city' : 'cities'}</span>
                             </div>
                         </div>
                     </div>
@@ -109,7 +105,7 @@ const Home = ({ hoardings }) => {
 
                 <section className="featured-section container section-padding">
                     <div className="featured-header animate-in">
-                        <h2>Prime Advertising Regions</h2>
+                        <h2>Browse by city</h2>
                         <button
                             className="gold-link"
                             onClick={() => navigate('/all')}

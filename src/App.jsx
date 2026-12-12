@@ -1,3 +1,4 @@
+import './index.css';
 import React, { useCallback, useEffect, useRef, useState, lazy, Suspense } from 'react';
 import { BrowserRouter, HashRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
@@ -99,7 +100,7 @@ function PageLoader() {
     }}>
       <div style={{
         width: '24px', height: '24px', border: '3px solid #e2e8f0',
-        borderTopColor: '#6366f1', borderRadius: '50%',
+        borderTopColor: 'var(--primary)', borderRadius: '50%',
         animation: 'spin 0.8s linear infinite'
       }} />
       Loading...
@@ -482,8 +483,9 @@ function App() {
   }, []);
 
   const refreshHoardings = useCallback(async (force = false) => {
+    if (!navigator.onLine || document.hidden) return;
     const isTyping = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.isContentEditable);
-    if ((isTyping || document.visibilityState === 'hidden') && !force) return;
+    if (isTyping && !force) return;
     if (refreshInFlightRef.current) return;
     refreshInFlightRef.current = true;
     try {
@@ -524,6 +526,7 @@ function App() {
     };
     window.addEventListener('hoardings:sync-requested', scheduleSyncRefresh);
     window.addEventListener('focus', scheduleRefresh);
+    window.addEventListener('online', scheduleRefresh);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       clearInterval(intervalId);
@@ -531,6 +534,7 @@ function App() {
       if (syncTimer) clearTimeout(syncTimer);
       window.removeEventListener('hoardings:sync-requested', scheduleSyncRefresh);
       window.removeEventListener('focus', scheduleRefresh);
+      window.removeEventListener('online', scheduleRefresh);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [refreshHoardings]);
@@ -760,7 +764,7 @@ function App() {
     return (
       <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-heading)', color: '#64748b', fontSize: '0.95rem', background: '#f8fafc' }}>
         <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
-          <div style={{ width: '40px', height: '40px', border: '3px solid #e2e8f0', borderTopColor: '#6366f1', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+          <div style={{ width: '40px', height: '40px', border: '3px solid #e2e8f0', borderTopColor: 'var(--primary)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
           <span>Loading HIRA Advertising...</span>
         </div>
       </div>

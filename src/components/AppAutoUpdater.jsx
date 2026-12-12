@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Sparkles, RefreshCw, CheckCircle2, ArrowUpCircle, ShieldCheck, X } from 'lucide-react';
+import { RefreshCw, CheckCircle2, X } from 'lucide-react';
 import { checkForAppUpdates, performLiveAppUpdate } from '../services/appUpdater';
 import { appToast } from './ToastContext';
 import './AppAutoUpdater.css';
@@ -23,11 +23,6 @@ export default function AppAutoUpdater() {
           hasUpdate: true,
           isElectron: true,
           latestVersion: info?.version || 'Latest',
-          features: [
-            'Windows Desktop auto-sync enabled',
-            'Fast native PPTX & Red Bracket extraction',
-            'Latest UI improvements & bug fixes'
-          ]
         });
         setIsUpdating(true);
         setProgress({ percent: 0, status: 'Downloading update from GitHub...' });
@@ -75,7 +70,7 @@ export default function AppAutoUpdater() {
     if (isElectron) return;
 
     const runCheck = async () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (document.hidden || !navigator.onLine) return;
       const res = await checkForAppUpdates();
       if (res && res.hasUpdate) {
         setUpdateInfo({
@@ -152,26 +147,12 @@ export default function AppAutoUpdater() {
         >
           <X size={18} />
         </button>
-        <div className="updater-glow-ring"></div>
-        
-        <div className="updater-icon-header">
-          <div className="updater-badge-icon">
-            <ArrowUpCircle size={28} className="spin-pulse" />
-          </div>
-          <span className="updater-version-tag">Version {updateInfo.latestVersion} Live</span>
-        </div>
-
         <div className="updater-content">
-          <h3>🚀 Naya Update Aaya Hai!</h3>
-          <p className="updater-subtitle">
-            Aapka app bina kisi manual download ke <strong>automatically update</strong> ho raha hai.
-          </p>
+          <h3>App update</h3>
+          <p className="updater-subtitle">Version {updateInfo.latestVersion}</p>
 
           {updateInfo.features && updateInfo.features.length > 0 && (
             <div className="updater-features-box">
-              <div className="features-title">
-                <Sparkles size={14} /> <span>Naye Features & Improvements:</span>
-              </div>
               <ul>
                 {updateInfo.features.map((feat, idx) => (
                   <li key={idx}>
@@ -205,8 +186,8 @@ export default function AppAutoUpdater() {
                     }}
                     style={{
                       background: 'transparent',
-                      border: '1px solid rgba(255, 255, 255, 0.2)',
-                      color: '#94a3b8',
+                      border: '1px solid #ccd6d2',
+                      color: '#364a45',
                       borderRadius: '8px',
                       padding: '6px 14px',
                       fontSize: '0.78rem',
@@ -216,7 +197,7 @@ export default function AppAutoUpdater() {
                     }}
                     title="Update ko background mein chalne dein aur app use karein"
                   >
-                    Background mein chalne dein (Continue App)
+                    Continue in background
                   </button>
                 </div>
               )}
@@ -247,10 +228,6 @@ export default function AppAutoUpdater() {
           )}
         </div>
 
-        <div className="updater-footer-note">
-          <ShieldCheck size={14} />
-          <span>Surakshit Over-The-Air Auto Update</span>
-        </div>
       </div>
     </div>
   );
