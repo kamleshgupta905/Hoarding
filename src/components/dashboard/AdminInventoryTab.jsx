@@ -15,6 +15,7 @@ import {
 const AdminInventoryTab = ({
     hoardings,
     filteredInventory,
+    lastAddedSiteId,
     setFormData,
     setSelectedAssetFile,
     setIsAddModalOpen,
@@ -92,7 +93,18 @@ const AdminInventoryTab = ({
     const pageCount = Math.max(1, Math.ceil(filteredInventory.length / pageSize));
     const currentPage = Math.min(page, pageCount);
     React.useEffect(() => { setPage(1); }, [searchTerm, inventoryCityFilter, inventoryStatusFilter, inventoryLocalityFilter, inventoryMediaFilter, inventorySizeFilter, inventoryCategoryFilter, inventoryPriceFilter, showOnlyStarred, filterStartDate, filterEndDate]);
-    const visibleInventory = filteredInventory.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    // Sheet rows and pending additions are appended. Reverse only the displayed
+    // page so exports, selection and the underlying sheet order stay intact.
+    const end = filteredInventory.length - (currentPage - 1) * pageSize;
+    const visibleInventory = filteredInventory.slice(Math.max(0, end - pageSize), end).reverse();
+    const firstRow = React.useRef(null);
+    const previousAdd = React.useRef(lastAddedSiteId);
+    React.useLayoutEffect(() => {
+        if (previousAdd.current === lastAddedSiteId) return;
+        previousAdd.current = lastAddedSiteId;
+        setPage(1);
+        firstRow.current?.scrollIntoView({ block: 'nearest' });
+    }, [lastAddedSiteId]);
 
     return (
         <motion.div
@@ -749,7 +761,7 @@ const AdminInventoryTab = ({
                                     const sKey = getProposalKey(h) || i;
                                     const imageUrl = getImageUrl(h);
                                     return (
-                                        <tr key={sKey}>
+                                        <tr key={sKey} ref={i === 0 ? firstRow : undefined}>
                                             <td className="select-col">
                                                 <input
                                                     type="checkbox"

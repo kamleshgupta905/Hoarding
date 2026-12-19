@@ -279,6 +279,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
     const [updateCheckStatus, setUpdateCheckStatus] = useState(null);
     const [isClearingCache, setIsClearingCache] = useState(false);
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+    const [lastAddedSiteId, setLastAddedSiteId] = useState(null);
     const [isEditModalOpen, setIsEditModalOpen] = useState(false);
     const [isBulkBookingOpen, setIsBulkBookingOpen] = useState(false);
     const [selectedHoarding, setSelectedHoarding] = useState(null);
@@ -4309,6 +4310,11 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                 } catch {}
                 return next;
             });
+            // A prior search or starred/radius filter can hide the new row.
+            resetInventoryFiltersForStarred();
+            setShowOnlyStarred(false);
+            if (geoRadius?.isEnabled) useInventoryStore.getState().clearGeoRadius();
+            setLastAddedSiteId(autoUniqueId);
             showToast("Asset Added Successfully!", "success");
             setIsAddModalOpen(false);
             setFormData({});
@@ -8400,6 +8406,7 @@ const AdminDashboard = ({ hoardings = [], setHoardings = () => {} }) => {
                     <AdminInventoryTab
                         hoardings={hoardings}
                         filteredInventory={filteredInventory}
+                        lastAddedSiteId={lastAddedSiteId}
                         setFormData={setFormData}
                         setSelectedAssetFile={setSelectedAssetFile}
                         setIsAddModalOpen={setIsAddModalOpen}
