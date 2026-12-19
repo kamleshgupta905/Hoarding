@@ -3,12 +3,12 @@ import { Camera, CameraOff, CloudCheck, CloudOff, LocateFixed, RefreshCw, Rotate
 import { cachedStaffSites, fetchStaffSites, uploadStaffPhoto } from '../services/staffInventory';
 import { ensureUprightBlob } from '../core/imageOrientation';
 import { createOperationId } from '../core/hoardingSchema';
-import { photoQuality, prepareStaffPhoto } from '../core/staffPhoto';
+import { locateOfflineBoard, photoQuality, prepareStaffPhoto } from '../core/staffPhoto';
 import { recordIssue } from '../services/issueMonitor';
 import { isRecentStaffFix, requestStaffFix, STAFF_GPS_WATCH_OPTIONS, staffLocationIssue, staffPositionFix } from '../core/staffLocation';
 import { getStaffLocationProvider } from '../core/staffLocationProvider';
 import { getCachedStaffCameraSettings, getStaffCameraSettings, STAFF_CAMERA_REFRESH_MS, STAFF_CAPTURE_RADIUS_METERS } from '../services/staffCameraSettings';
-import { blobToDataUrl, countPendingStaffPhotos, enqueueStaffPhoto, getPendingStaffPhotos, migrateLegacyStaffQueue, removePendingStaffPhoto, retryStaffPhotoUpload } from '../services/staffQueue';
+import { blobToDataUrl, cacheStaffPhotoTarget, countPendingStaffPhotos, enqueueStaffPhoto, getPendingStaffPhotos, migrateLegacyStaffQueue, removePendingStaffPhoto, retryStaffPhotoUpload } from '../services/staffQueue';
 import './StaffUpload.css';
 
 const MAX_IMAGE_WIDTH = 1440;
@@ -179,6 +179,11 @@ function useStaffSync(settings, online, sites) {
 
     const save = async item => {
         await enqueueStaffPhoto(item);
+        if (!navigator.onLine) {
+            locateOfflineBoard(item.blob)
+                .then(target => cacheStaffPhotoTarget(item.id, target))
+                .catch(() => { /* Sync will retry detection from the saved frame. */ });
+        }
         setPending(await countPendingStaffPhotos().catch(() => 1));
         sync();
     };

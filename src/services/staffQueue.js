@@ -80,6 +80,20 @@ export const enqueueStaffPhoto = async (item) => {
   return item;
 };
 
+// The network may return during detection. Only patch the still-raw record
+// inside one transaction, so a late result cannot undo sync or revive a photo.
+export async function cacheStaffPhotoTarget(id, target) {
+  if (target === undefined) return;
+  const database = await getDb();
+  const tx = database.transaction(STORE_NAME, 'readwrite');
+  const item = await tx.store.get(id);
+  if (item?.stamp && item.stamp.target === undefined) {
+    item.stamp.target = target;
+    await tx.store.put(item);
+  }
+  await tx.done;
+}
+
 export const removePendingStaffPhoto = async (id) => {
   const database = await getDb();
   await database.delete(STORE_NAME, id);

@@ -1,4 +1,4 @@
-import { stampStaffGpsPhoto } from './staffGpsStamp';
+import { offlinePhotoTarget, stampStaffGpsPhoto } from './staffGpsStamp';
 import { recordIssue } from '../services/issueMonitor';
 
 // Keep dimensions unchanged so coordinates, facing and address stay readable.
@@ -29,11 +29,11 @@ function stopWorker() {
     for (const id of jobs.keys()) finish(id, null);
 }
 
-function backgroundStamp(payload) {
+function backgroundJob(payload) {
     clearTimeout(idleTimer);
     if (!worker) {
         worker = new Worker(new URL('./staffPhoto.worker.js', import.meta.url), { type: 'module' });
-        worker.onmessage = ({ data }) => finish(data.id, data.image);
+        worker.onmessage = ({ data }) => finish(data.id, data.result ?? data.image);
         worker.onerror = event => {
             event.preventDefault();
             stopWorker();
@@ -48,16 +48,30 @@ function backgroundStamp(payload) {
     });
 }
 
+function canUseWorker() {
+    return typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined'
+        && typeof createImageBitmap === 'function';
+}
+
+export async function locateOfflineBoard(blob) {
+    if (canUseWorker()) {
+        try {
+            const result = await backgroundJob({ blob, detectOnly: true });
+            if (result) return result.target;
+        } catch { /* The worker bundle might not be cached offline. */ }
+    }
+    return offlinePhotoTarget(blob);
+}
+
 export async function prepareStaffPhoto(item, quality) {
     const { blob, stamp, latitude, longitude, accuracy, capturedAt } = item;
     const gps = { latitude, longitude, accuracy, capturedAt };
-    if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined'
-        && typeof createImageBitmap === 'function') {
+    if (canUseWorker()) {
         try {
-            const image = await backgroundStamp({ blob, gps, stamp, quality });
+            const image = await backgroundJob({ blob, gps, stamp, quality });
             if (image?.size && image.type === 'image/jpeg') return image;
         } catch { /* Some WebViews block module workers. */ }
         recordIssue('worker');
     }
-    return stampStaffGpsPhoto(blob, gps, stamp.siteInfo, stamp.site, quality);
+    return stampStaffGpsPhoto(blob, gps, stamp.siteInfo, stamp.site, quality, stamp.target);
 }

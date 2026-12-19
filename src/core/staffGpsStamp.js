@@ -1,3 +1,4 @@
+import { detectHoarding, drawHoardingBrackets } from './hoardingTarget';
 import { APPS_SCRIPT_URL } from '../services/secureApi';
 
 const TILE_SIZE = 256;
@@ -215,9 +216,14 @@ function drawMap(ctx, map, googleMap) {
     ctx.restore();
 }
 
-function drawGpsCard(ctx, width, height, gps, siteInfo, place, map, googleMap) {
-    const scale = Math.min(width * (width > height ? 0.64 : 0.95) / 720, height * 0.42 / 174);
+function drawGpsCard(ctx, width, height, gps, siteInfo, place, map, googleMap, target) {
+    let scale = Math.min(width * (width > height ? 0.64 : 0.95) / 720, height * 0.42 / 174);
     ctx.save();
+    // Leave the lower bracket clear when a board extends into the stamp.
+    if (target && Math.max(target[1][0], target[2][0]) * width > width - 733 * scale - 16) {
+        const bottom = Math.max(target[2][1], target[3][1]) * height;
+        scale = Math.min(scale, Math.max(height * 0.15, height - bottom - 16) / 187);
+    }
     ctx.translate(width - 733 * scale, height - 187 * scale);
     ctx.scale(scale, scale);
     ctx.fillStyle = 'rgba(13, 29, 40, 0.94)';
@@ -257,34 +263,50 @@ function drawGpsCard(ctx, width, height, gps, siteInfo, place, map, googleMap) {
         ctx.fillText('Address data © OpenStreetMap contributors', textX, 169);
     }
     ctx.restore();
-    return { height: 187 * scale };
 }
 
-function drawTargetBrackets(ctx, width, height, cardHeight) {
-    const scale = Math.max(0.65, Math.min(1.45, width / 1200));
-    const w = Math.min(width * 0.52, 680 * scale);
-    const h = w * 0.36;
-    const x = (width - w) / 2;
-    const y = Math.min(height * 0.28, Math.max(20 * scale, height - cardHeight - h - 20 * scale));
-    const arm = Math.max(24, w * 0.12);
-    ctx.save();
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = Math.max(3.5, scale * 4.5);
-    ctx.lineCap = 'square';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
-    ctx.shadowBlur = 6 * scale;
-    ctx.beginPath();
-    ctx.moveTo(x, y + arm);
-    ctx.lineTo(x, y);
-    ctx.lineTo(x + arm, y);
-    ctx.moveTo(x + w, y + h - arm);
-    ctx.lineTo(x + w, y + h);
-    ctx.lineTo(x + w - arm, y + h);
-    ctx.stroke();
-    ctx.restore();
+function detectPhotoTarget(photo) {
+    const width = photo.naturalWidth || photo.width;
+    const height = photo.naturalHeight || photo.height;
+    const scale = Math.min(1, 480 / Math.max(width, height));
+    let sample;
+    try {
+        sample = makeCanvas(Math.round(width * scale), Math.round(height * scale));
+        const ctx = sample.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(photo, 0, 0, sample.width, sample.height);
+        return detectHoarding(ctx.getImageData(0, 0, sample.width, sample.height));
+    } catch {
+        // Targeting is optional. Never lose an otherwise valid GPS photo.
+        return undefined;
+    } finally {
+        if (sample) sample.width = sample.height = 0;
+    }
 }
 
-export async function stampStaffGpsPhoto(blob, gps, siteInfo, site, quality = 0.86) {
+async function decodePhoto(blob) {
+    if (typeof document === 'undefined') return createImageBitmap(blob);
+    const url = URL.createObjectURL(blob);
+    try {
+        const photo = new Image();
+        photo.src = url;
+        await photo.decode();
+        return photo;
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+export async function offlinePhotoTarget(blob) {
+    const photo = await decodePhoto(blob);
+    try {
+        return detectPhotoTarget(photo);
+    } finally {
+        photo.close?.();
+    }
+}
+
+export async function stampStaffGpsPhoto(blob, gps, siteInfo, site, quality = 0.86, target) {
     if (!hasGpsFix(gps)) throw new Error('GPS fix nahi mila. Location on karke photo dobara lein.');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), DETAIL_TIMEOUT_MS);
@@ -303,21 +325,17 @@ export async function stampStaffGpsPhoto(blob, gps, siteInfo, site, quality = 0.
     } finally {
         clearTimeout(timer);
     }
-    let photo, photoUrl, canvas;
+    let photo, canvas;
     try {
-        if (typeof document === 'undefined') {
-            photo = await createImageBitmap(blob);
-        } else {
-            photoUrl = URL.createObjectURL(blob);
-            photo = new Image();
-            photo.src = photoUrl;
-            await photo.decode();
-        }
+        photo = await decodePhoto(blob);
+        // null means the offline pass found no reliable board. Only unprocessed
+        // photos (including older queued captures) need a detection pass here.
+        if (target === undefined) target = detectPhotoTarget(photo);
         canvas = makeCanvas(photo.naturalWidth || photo.width, photo.naturalHeight || photo.height);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(photo, 0, 0);
-        const card = drawGpsCard(ctx, canvas.width, canvas.height, gps, siteInfo, place, map, googleMap);
-        drawTargetBrackets(ctx, canvas.width, canvas.height, card.height);
+        drawHoardingBrackets(ctx, canvas.width, canvas.height, target);
+        drawGpsCard(ctx, canvas.width, canvas.height, gps, siteInfo, place, map, googleMap, target);
         if (canvas.convertToBlob) return await canvas.convertToBlob({ type: 'image/jpeg', quality });
         return await new Promise((resolve, reject) => {
             canvas.toBlob(stamped => stamped ? resolve(stamped) : reject(new Error('GPS stamp save nahi hua. Photo dobara lein.')), 'image/jpeg', quality);
@@ -325,7 +343,6 @@ export async function stampStaffGpsPhoto(blob, gps, siteInfo, site, quality = 0.
     } finally {
         map?.close?.();
         photo?.close?.();
-        if (photoUrl) URL.revokeObjectURL(photoUrl);
         if (canvas) canvas.width = canvas.height = 0;
     }
 }
